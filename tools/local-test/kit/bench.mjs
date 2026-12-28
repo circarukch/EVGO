@@ -58,7 +58,7 @@ const frames = []; // latest OCPP messages, for the page
 let frameNo = 0;
 
 function run(name, args, env, onLine) {
-  const p = spawn(process.execPath, args, { cwd: join(root, name), env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  const p = spawn(process.execPath, ["--require", join(root, "exit-with-parent.cjs"), ...args], { cwd: join(root, name), env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe", "ipc"], windowsHide: true });
   children.push(p);
   for (const s of [p.stdout, p.stderr]) {
     let rest = "";
