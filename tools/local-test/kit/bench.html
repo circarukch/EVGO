@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EVGO charger test</title>
+<style>
+  :root { --blue:#0673b8; --green:#1fa971; --ink:#0f2a3a; --muted:#56707f; --line:#d9e4e8; --bg:#f5f9f9; }
+  * { box-sizing:border-box }
+  body { margin:0; font:16px/1.5 system-ui, sans-serif; color:var(--ink); background:var(--bg) }
+  main { max-width:1080px; margin:0 auto; padding:24px 20px 60px }
+  h1 { font-size:26px; margin:0 } h2 { font-size:18px; margin:0 0 10px }
+  header { display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap; margin-bottom:20px }
+  .pill { padding:8px 16px; border-radius:999px; font-weight:600; background:#e6ecef; color:var(--muted) }
+  .pill.on { background:#d9f3e7; color:#0d6b45 }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:16px }
+  section { background:#fff; border:1px solid var(--line); border-radius:14px; padding:18px; min-width:0 }
+  .wide { grid-column:1/-1 }
+  dl { display:grid; grid-template-columns:auto 1fr; gap:8px 14px; margin:0 }
+  dt { color:var(--muted) } dd { margin:0; font-weight:600; overflow-wrap:anywhere; user-select:all }
+  button { font:inherit; font-weight:600; padding:9px 14px; border-radius:9px; border:1px solid var(--blue); background:#fff; color:var(--blue); cursor:pointer }
+  button.main { background:var(--blue); color:#fff } button:disabled { opacity:.4; cursor:default }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px }
+  p { margin:0 0 10px } .hint { color:var(--muted); font-size:14px } .warn { color:#a33a12 }
+  a { color:var(--blue) } img { display:block; border-radius:8px }
+  label { display:flex; gap:10px; padding:5px 0; align-items:flex-start } input[type=checkbox] { margin-top:6px }
+  #log { height:320px; overflow:auto; background:#0f2230; color:#d8e6ec; border-radius:10px; padding:10px; font:13px/1.5 ui-monospace, Consolas, monospace }
+  #log div { overflow-wrap:anywhere; padding:2px 0 } #log .charger b { color:#7fe0b0 } #log .server b { color:#8fc7ff } #log .err { color:#ffb4a0 }
+  pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:13px; margin:10px 0 0 }
+</style>
+<main>
+  <header><h1>EVGO charger test</h1><span id="state" class="pill" role="status">Connecting…</span></header>
+  <p id="error" class="warn" role="alert"></p>
+  <div class="grid">
+    <section>
+      <h2>1. Type these into the charger</h2>
+      <dl id="login"></dl>
+      <p class="hint" style="margin-top:10px">The charger must be on the same Wi-Fi or LAN as this computer, not on its SIM. If it adds the charger ID to the address by itself, use <span id="short"></span></p>
+      <p id="others" class="hint"></p>
+    </section>
+    <section>
+      <h2>2. Open the app on a phone</h2>
+      <p class="hint">Same Wi-Fi. Scan this, or type the address.</p>
+      <img id="qr" alt="QR code for the app address" width="180" height="180">
+      <p style="margin-top:8px"><a id="app" target="_blank"></a></p>
+      <p class="hint">Any mobile number works. The login code shows on the screen. Payments are pretend.</p>
+    </section>
+    <section>
+      <h2>Charger now</h2>
+      <dl id="charger"></dl>
+      <div class="row">
+        <button id="apply" data-do="apply-settings">Send recommended settings</button>
+        <button id="read" data-do="read-settings">Read its settings</button>
+      </div>
+      <pre id="result"></pre>
+    </section>
+    <section>
+      <h2>Operator console</h2>
+      <p><a id="console" target="_blank">Open the console</a></p>
+      <dl id="clogin"></dl>
+      <h2 style="margin-top:18px">Practice charger</h2>
+      <p class="hint">Try everything today without the real charger. Turn it off before connecting the real one.</p>
+      <div class="row">
+        <button id="p-on" class="main" data-do="practice-on">Turn on</button>
+        <button id="p-off" data-do="practice-off">Turn off</button>
+        <button id="p-plug" data-do="practice-plug">Plug in cable</button>
+        <button id="p-unplug" data-do="practice-unplug">Pull cable out</button>
+      </div>
+      <p id="p-state" class="hint" style="margin-top:8px"></p>
+    </section>
+    <section class="wide">
+      <h2>3. Test list</h2>
+      <div id="list"></div>
+    </section>
+    <section class="wide">
+      <h2>Messages between the charger and the server</h2>
+      <div id="log" tabindex="0" aria-label="OCPP messages"></div>
+      <p class="hint" style="margin-top:8px">Saved in <span id="file"></span>. If something fails, send this file.</p>
+    </section>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const rows = (el, pairs) => el.replaceChildren(...pairs.flatMap(([k, v]) => { const a = document.createElement("dt"), b = document.createElement("dd"); a.textContent = k; b.textContent = v; return [a, b]; }));
+const STATUS = { Available: "Free", Preparing: "Cable plugged in", Charging: "Charging", SuspendedEV: "Paused by the vehicle", SuspendedEVSE: "Paused by the charger", Finishing: "Finished, cable still in", Faulted: "Fault", Unavailable: "Not available" };
+const TESTS = [
+  "Charger shows Online at the top of this page",
+  "Press Send recommended settings (some chargers refuse a few; that is fine)",
+  "Plug in the vehicle: the app shows Cable plugged in",
+  "Start from the app: the vehicle charges",
+  "The kWh in the app follows the charger's display (updates about every 30 seconds)",
+  "Stop from the app: charging stops, and the bill matches the display",
+  "Start, then pull the cable: the session ends and is billed by itself",
+  "Start, then press the emergency stop: billed by itself, and the app shows Out of service",
+  "Start, then disconnect the charger's network for 2 minutes: charging carries on and the app catches up",
+  "Tap an RFID card: refused",
+  "Start and stop from the operator console",
+];
+let done = {}; try { done = JSON.parse(localStorage.evgoTests ?? "{}"); } catch {}
+$("list").append(...TESTS.map((t, i) => { const l = document.createElement("label"), c = document.createElement("input"); c.type = "checkbox"; c.checked = !!done[i]; c.onchange = () => { done[i] = c.checked; localStorage.evgoTests = JSON.stringify(done); }; l.append(c, t); return l; }));
+
+async function refresh() {
+  try {
+    const s = await (await fetch("/status")).json();
+    const c = s.charger, on = !!c?.online;
+    $("error").textContent = s.login ? "" : "This computer is not on a network. Connect it to the same Wi-Fi or LAN as the charger.";
+    $("state").textContent = on ? (s.practice ? "Practice charger online" : "Charger online") : "Waiting for the charger";
+    $("state").className = on ? "pill on" : "pill";
+    if (s.login) { rows($("login"), [["Server address", s.login.url], ["Charger ID", s.login.id], ["Username", s.login.id], ["Password", s.login.password], ["Protocol", "OCPP 1.6 JSON"], ["Security", "Profile 1 (password, no TLS)"]]); $("short").textContent = s.login.urlWithoutId; }
+    $("others").textContent = s.addresses.length > 1 ? "This computer has other addresses too: " + s.addresses.slice(1).map((a) => `${a.address} (${a.name})`).join(", ") + ". Use the one on the charger's network." : "";
+    if (s.app) { $("app").href = $("app").textContent = s.app.url; if ($("qr").src !== s.app.qr) $("qr").src = s.app.qr; }
+    $("console").href = s.console.url; rows($("clogin"), [["Email", s.console.email], ["Password", s.console.password]]);
+    const k = c?.connectors[0];
+    rows($("charger"), [["Connection", on ? "Online" : "Offline"], ["Make and model", [c?.vendor, c?.model].filter(Boolean).join(" ") || "Not seen yet"], ["Firmware", c?.firmware ?? "Not seen yet"], ["Plug", STATUS[k?.status] ?? k?.status ?? "Not seen yet"], ["Last heard", c?.lastSeenAt ? new Date(c.lastSeenAt).toLocaleTimeString() : "Never"]]);
+    const p = s.practice;
+    $("apply").disabled = $("read").disabled = !on || !!p; $("p-on").disabled = !!p; $("p-off").disabled = !p; $("p-plug").disabled = !p || p.plugged; $("p-unplug").disabled = !p || !p.plugged;
+    $("p-state").textContent = p ? `${p.charging ? "Charging" : p.plugged ? "Cable in, waiting for a start" : "Cable out"} · meter ${(p.meterWh / 1000).toFixed(2)} kWh` : "";
+    $("file").textContent = s.logFile;
+  } catch { $("state").textContent = "Server stopped"; $("state").className = "pill"; }
+}
+let last = 0;
+async function log() {
+  try {
+    const box = $("log"), end = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    for (const f of await (await fetch("/frames?after=" + last)).json()) {
+      last = f.n;
+      const d = document.createElement("div"), b = document.createElement("b");
+      d.className = f.from + (f.raw.startsWith("[4") ? " err" : "");
+      b.textContent = `${new Date(f.at).toLocaleTimeString()} ${f.from === "charger" ? "Charger" : "Server"} `;
+      d.append(b, f.raw); box.append(d);
+    }
+    while (box.childElementCount > 300) box.firstChild.remove();
+    if (end) box.scrollTop = box.scrollHeight;
+  } catch {}
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-do]"); if (!b) return;
+  b.disabled = true; $("result").textContent = "";
+  const r = await fetch("/do/" + b.dataset.do, { method: "POST", headers: { "x-evgo": "1" } }).then((x) => x.json()).catch(() => ({ message: "The server is not answering" }));
+  if (r.results) $("result").textContent = r.results.map((x) => `${x.key} = ${x.value}: ${x.answer}`).join("\n");
+  else if (r.configurationKey) $("result").textContent = r.configurationKey.map((x) => `${x.key} = ${x.value ?? ""}`).join("\n");
+  else if (r.message) $("result").textContent = r.message;
+  refresh();
+});
+refresh(); log(); setInterval(refresh, 2000); setInterval(log, 1000);
+</script>
+</html>

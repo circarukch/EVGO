@@ -1,0 +1,41 @@
+EVGO CHARGER TEST ON YOUR OWN COMPUTER
+
+You need
+  - A Windows, Mac or Linux computer on the same Wi-Fi or LAN as the charger
+  - Node.js (free): https://nodejs.org/en/download  (choose LTS)
+  - The internet for the first start only
+
+Start
+  1. Unzip the whole folder first. Do not run it from inside the zip.
+  2. Windows: double-click START-Windows. If Windows says it protected your PC,
+     choose More info, then Run anyway. Do not run it as administrator.
+     Mac: right-click START-Mac, then Open. If the Mac still blocks it, open
+     System Settings, Privacy & Security, and choose Open Anyway.
+     Linux: run ./START-Linux.sh in a terminal.
+  3. The first start takes a few minutes. If a firewall window appears,
+     allow Node.js on PRIVATE networks. The charger cannot connect without it.
+  4. The test page opens by itself: http://localhost:4000
+
+Try it today, without the charger
+  On the test page, turn on the Practice charger and plug in its cable.
+  Open the app on your phone with the QR code, and charge.
+
+With the real charger
+  1. Turn the practice charger off.
+  2. Connect the charger to the same Wi-Fi or LAN (not its SIM).
+  3. Type the settings from the test page into the charger, then restart it.
+  4. Follow the test list on the page.
+
+If the charger does not come online
+  - Check it is on the same network as this computer. Guest Wi-Fi often keeps
+    devices apart.
+  - Check the firewall allows Node.js on private networks (port 9000).
+  - If no messages appear on the page at all, the charger is not reaching this
+    computer. Check the address: it can change when the router restarts.
+  - Send us the newest ocpp and server files from the logs folder.
+
+Good to know
+  - Payments are pretend. No real money moves.
+  - Use it on a private network only. It is for testing, not for customers.
+  - Your test data stays in the data folder. To begin again from nothing, stop
+    it and delete that folder. The charger's password then changes.

@@ -14,7 +14,8 @@ export async function sessionToken(): Promise<string | null> {
 export async function setSession(token: string) {
   (await cookies()).set(SESSION_COOKIE, token, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    // The local test kit runs on http://localhost, where Safari drops secure cookies.
+    secure: process.env.NODE_ENV === "production" && process.env.CONSOLE_LOCAL_HTTP !== "1",
     sameSite: "lax",
     path: "/",
     maxAge: TWELVE_HOURS,

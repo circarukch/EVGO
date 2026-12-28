@@ -68,6 +68,9 @@ server restarts. It needs an empty database named `evgo_e2e` and a built API
 (`pnpm --filter @evgo/api build`).
 
 RFID cards are refused for now, because sessions started by card cannot be billed yet.
+`tools/local-test/build.sh kit.zip` builds a kit that runs all of this on one Windows, Mac or Linux computer next to a
+charger, with only Node.js installed. `.github/workflows/local-test-kit.yml` tries it on Windows and Mac.
+
 See [docs/connect-a-charger.md](docs/connect-a-charger.md) to connect a real charger.
 
 ## Brand
