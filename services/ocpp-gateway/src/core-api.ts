@@ -1,5 +1,6 @@
 import { IncomingMessage } from "node:http";
-import { ChargerEvent, EventSink } from "./handlers.js";
+import { Authorizer, ChargerEvent, EventSink, TransactionStarter } from "./handlers.js";
+import { IdTagStatus } from "./ocpp.js";
 
 /**
  * Link to the core API: it checks charger passwords and receives charger events.
@@ -45,6 +46,19 @@ export function coreApiAuth(api: CoreApi) {
       console.error(`login check for ${chargePointId} failed:`, (err as Error).message);
       return false;
     }
+  };
+}
+
+/** Only tags the core API issued for a start may charge. If the API is down this throws, and the charger tries again. */
+export function coreApiAuthorizer(api: CoreApi): Authorizer {
+  return {
+    authorize: async (chargePointId, idTag) => (await post(api, "/internal/ocpp/authorize", { chargePointId, idTag })).status as IdTagStatus,
+  };
+}
+
+export function coreApiTransactions(api: CoreApi): TransactionStarter {
+  return {
+    start: async (req) => (await post(api, "/internal/ocpp/transactions", req)) as { transactionId: number; status: IdTagStatus },
   };
 }
 

@@ -128,7 +128,10 @@ describe("Operator console: stations and chargers", () => {
     st = (await request(http()).get(`/v1/admin/stations/${siteId}`).set(ADMIN).expect(200)).body.chargers[0];
     expect(st.online).toBe(false);
     expect(st.connectors.map((c: { status: string }) => c.status)).toEqual(["Unavailable", "Unavailable"]);
+    // Back online, but a plug cannot be started until the charger reports it.
     await ev({ type: "charger.connected" });
+    await request(http()).post(`/v1/admin/chargers/${cp}/actions`).set(ADMIN).send({ action: "start", connectorId: 1 }).expect(409);
+    await ev({ type: "connector.status", connectorId: 1, status: "Available" });
   });
 
   it("sends reset, unlock and remote start to the charger", async () => {
@@ -141,7 +144,7 @@ describe("Operator console: stations and chargers", () => {
     expect(calls).toEqual([
       { chargePointId: cp, action: "Reset", payload: { type: "Hard" } },
       { chargePointId: cp, action: "UnlockConnector", payload: { connectorId: 2 } },
-      { chargePointId: cp, action: "RemoteStartTransaction", payload: { connectorId: 1, idTag: "EVGO-OPS" } },
+      { chargePointId: cp, action: "RemoteStartTransaction", payload: { connectorId: 1, idTag: expect.stringMatching(/^OPS-[0-9A-F]{16}$/) } },
       { chargePointId: cp, action: "RemoteStopTransaction", payload: { connectorId: 1 } },
     ]);
   });

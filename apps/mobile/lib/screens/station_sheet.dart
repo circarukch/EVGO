@@ -15,7 +15,8 @@ String plugLabel(String type) => switch (type) {
 
 String statusLabel(String status) => switch (status) {
       'Available' => 'Free now',
-      'Charging' || 'Occupied' || 'Preparing' || 'SuspendedEV' || 'SuspendedEVSE' || 'Finishing' => 'In use',
+      'Preparing' => 'Cable plugged in',
+      'Charging' || 'Occupied' || 'SuspendedEV' || 'SuspendedEVSE' || 'Finishing' => 'In use',
       'Faulted' || 'Unavailable' => 'Out of service',
       _ => status,
     };
@@ -76,8 +77,8 @@ Future<void> showStationSheet(
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: CircleAvatar(
-                  backgroundColor: (k.isAvailable ? Brand.green : Colors.grey).withValues(alpha: 0.15),
-                  foregroundColor: k.isAvailable ? Brand.green : Colors.grey,
+                  backgroundColor: (k.canStart ? Brand.green : Colors.grey).withValues(alpha: 0.15),
+                  foregroundColor: k.canStart ? Brand.green : Colors.grey,
                   child: Text(k.current, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
                 ),
                 title: Text('${plugLabel(k.type)} · ${k.current} · ${kwLabel(k.powerKw)}'),
@@ -85,7 +86,7 @@ Future<void> showStationSheet(
                   '${charger.pricePerKwhInr == null ? '' : '₹${charger.pricePerKwhInr!.toStringAsFixed(0)}/kWh · '}'
                   '${statusLabel(k.status)} · ${charger.id} #${k.id}',
                 ),
-                trailing: k.isAvailable
+                trailing: k.canStart
                     ? FilledButton(
                         key: Key('start-${charger.id}-${k.id}'),
                         onPressed: () {

@@ -33,7 +33,7 @@ pnpm --filter @evgo/api db:seed        # Guntur to Hyderabad trips and chargers 
 
 pnpm --filter @evgo/api dev            # http://localhost:3001/v1/health
 pnpm --filter @evgo/ocpp-gateway dev   # ws://localhost:9000/ocpp/<chargePointId>
-pnpm --filter @evgo/ocpp-gateway simulate   # run a simulated charging session against the gateway
+pnpm --filter @evgo/ocpp-gateway simulate   # a virtual 22 kW AC charger that stays connected (see below)
 pnpm --filter @evgo/web dev            # http://localhost:3000
 pnpm --filter @evgo/console dev        # http://localhost:3002 (refund rules under Cancellation and refunds)
 
@@ -46,6 +46,29 @@ database, or `TEST_DATABASE_URL`) and `cd apps/mobile && flutter test`.
 Logging in during development: with `OTP_DEV_ECHO=true` the API returns the 6-digit code
 in the response and the app shows it under the code field, so no SMS is needed. Adding
 money uses a mock payment gateway outside production.
+
+## Charging over OCPP
+
+The app starts and stops real chargers through the OCPP gateway when the API runs with
+`CHARGER_CONTROL=gateway` (the default in production). In development the default is
+`simulated`: pretend chargers inside the API, no OCPP.
+
+To run the whole path locally:
+
+```sh
+CHARGER_CONTROL=gateway pnpm --filter @evgo/api dev
+CORE_API_URL=http://localhost:3001/v1 OCPP_LOG=1 pnpm --filter @evgo/ocpp-gateway dev   # OCPP_LOG=1 prints every OCPP message
+# Add a charger in the console, then connect a virtual one with the password it shows:
+pnpm --filter @evgo/ocpp-gateway simulate ws://localhost:9000/ocpp/<charger ID> --password <password>
+```
+
+`pnpm --filter @evgo/ocpp-gateway e2e` tests the full journey with a virtual 22 kW AC charger:
+login, start, live meter, stop, wallet and UPI bills, cable pulled, faults, dropped network and
+server restarts. It needs an empty database named `evgo_e2e` and a built API
+(`pnpm --filter @evgo/api build`).
+
+RFID cards are refused for now, because sessions started by card cannot be billed yet.
+See [docs/connect-a-charger.md](docs/connect-a-charger.md) to connect a real charger.
 
 ## Brand
 
@@ -108,5 +131,5 @@ Phase 0 skeleton:
 - Web and console pages reading from the API.
 
 Not yet built: real payment gateway (Razorpay or Cashfree) and its webhook signature check,
-real SMS provider, token storage on the device, charging sessions paid from the wallet, the
-event queue between the OCPP gateway and the API, operator console pages for bookings.
+real SMS provider, token storage on the device, RFID card
+charging, the event queue between the OCPP gateway and the API, operator console pages for bookings.

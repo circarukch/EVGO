@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -6,6 +7,12 @@ import 'package:http/testing.dart';
 /// In-memory stand-in for the EVGO API, enough for widget tests.
 class FakeBackend {
   int balancePaise = 0;
+
+  /// What the charger at Guntur reports for its plug while nobody is charging.
+  String plugStatus = 'Available';
+
+  /// When set, a start waits for this, as with a real charger.
+  Completer<void>? chargerStarts;
   final held = <String>{};
   final booked = <String>{};
   bool cancelled = false;
@@ -179,10 +186,10 @@ class FakeBackend {
             'totalPaise': 54900 * booked.length,
             'bookedAt': '2026-11-26T09:00:00Z',
             'route': 'Guntur to Hyderabad',
-            'departsAt': '2026-12-04T00:30:00Z',
+            'departsAt': '2099-12-04T00:30:00Z',
             'departs': '06:00',
-            'boarding': {'name': 'Guntur Bus Stand', 'city': 'Guntur', 'at': '2026-12-04T00:30:00Z', 'time': '06:00'},
-            'dropping': {'name': 'MGBS', 'city': 'Hyderabad', 'at': '2026-12-04T06:00:00Z', 'time': '11:30'},
+            'boarding': {'name': 'Guntur Bus Stand', 'city': 'Guntur', 'at': '2099-12-04T00:30:00Z', 'time': '06:00'},
+            'dropping': {'name': 'MGBS', 'city': 'Hyderabad', 'at': '2099-12-04T06:00:00Z', 'time': '11:30'},
             'operator': 'EVGO Bus Lines',
             'bus': {'registration': 'AP 07 EV 1234'},
             'payment': {'method': paidMethod, 'amountPaise': 54900 * booked.length},
@@ -240,7 +247,7 @@ class FakeBackend {
           'segments': ['4W'],
           'place': {'id': 'gnt-hub', 'name': 'Guntur EVGO Hub', 'city': 'Guntur', 'lat': 16.3067, 'lng': 80.4365},
           'connectors': [
-            {'id': 1, 'type': 'CCS2', 'powerKw': 60, 'status': session == null ? 'Available' : 'Charging'}
+            {'id': 1, 'type': 'CCS2', 'powerKw': 60, 'status': session == null ? plugStatus : 'Charging'}
           ],
         },
         {
@@ -279,6 +286,7 @@ class FakeBackend {
       if (balancePaise < 10000) {
         return json({'message': 'Keep at least ₹100 in your wallet to start charging', 'shortfallPaise': 10000 - balancePaise}, 402);
       }
+      await chargerStarts?.future;
       session = {'energyWh': 0, 'status': 'ACTIVE', 'chargePointId': body['chargePointId'], 'connectorId': body['connectorId']};
       return json(_session(), 201);
     }

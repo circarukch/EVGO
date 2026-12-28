@@ -3,6 +3,7 @@ import { ConnectorType, Prisma, VehicleSegment } from "@prisma/client";
 import { config } from "../config";
 import { PrismaService } from "../prisma/prisma.service";
 import { GatewayClient } from "./gateway-client";
+import { OcppTransactionsService, PlugBusyError } from "./ocpp-transactions.service";
 import { checkChargerPassword, hashChargerPassword, newChargerPassword } from "./ocpp-password";
 
 const CONNECTOR_TYPES: Record<string, { type: ConnectorType; current: "AC" | "DC"; label: string }> = {
@@ -73,6 +74,7 @@ export class StationsService {
   constructor(
     private readonly db: PrismaService,
     private readonly gateway: GatewayClient,
+    private readonly transactions: OcppTransactionsService,
   ) {}
 
   ocppUrl(chargePointId: string) {
@@ -249,7 +251,7 @@ export class StationsService {
 
   // ---------- Commands to a charger ----------
 
-  async action(chargePointId: string, body: { action: string; connectorId?: number; idTag?: string; type?: string }) {
+  async action(chargePointId: string, body: { action: string; connectorId?: number; type?: string }) {
     const c = await this.charger(chargePointId);
     if (!this.isOnline(c)) throw new ServiceUnavailableException("The charger is offline");
     const connectorId = Number(body?.connectorId ?? 1);
@@ -258,15 +260,18 @@ export class StationsService {
         return this.gateway.call(c.chargePointId, "Reset", { type: body.type === "Hard" ? "Hard" : "Soft" });
       case "unlock":
         return this.gateway.call(c.chargePointId, "UnlockConnector", { connectorId });
-      case "start":
-        return this.gateway.call(c.chargePointId, "RemoteStartTransaction", { connectorId, idTag: body.idTag?.trim() || "EVGO-OPS" });
+      case "start": {
+        try {
+          const idTag = await this.transactions.issueStart({ chargePointId: c.chargePointId, connectorId, userId: null, validMs: 90_000, prefix: "OPS" });
+          return await this.gateway.call(c.chargePointId, "RemoteStartTransaction", { connectorId, idTag });
+        } catch (e) {
+          if (e instanceof PlugBusyError) throw new ConflictException("This plug is in use or out of service");
+          throw e;
+        }
+      }
       case "stop": {
-        const session = await this.db.chargingSession.findFirst({
-          where: { chargerId: c.id, connectorOcppId: connectorId, status: "ACTIVE" },
-          orderBy: { startedAt: "desc" },
-        });
-        // A session started from the app is known here; one started at the charger (card, console) only the gateway knows.
-        return this.gateway.call(c.chargePointId, "RemoteStopTransaction", session ? { transactionId: session.ocppTransactionId } : { connectorId });
+        const open = await this.transactions.openOnPlug(c.id, connectorId);
+        return this.gateway.call(c.chargePointId, "RemoteStopTransaction", open ? { transactionId: open.id } : { connectorId });
       }
       default:
         throw new BadRequestException("Action must be reset, unlock, start or stop");

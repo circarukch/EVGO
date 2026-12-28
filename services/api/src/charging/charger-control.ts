@@ -1,13 +1,33 @@
+export interface ChargerReading {
+  /** Current energy register (Wh). */
+  meterWh: number;
+  /** Power being delivered now (kW). */
+  powerKw: number;
+  /** Set once the charger itself has ended the session (cable pulled, emergency stop, power cut). */
+  stoppedReason?: string;
+}
+
 /**
- * How the API tells a charger to start and stop, and reads its meter. Production talks to chargers
- * through the OCPP gateway (RemoteStartTransaction / MeterValues / RemoteStopTransaction); until that
- * link is wired, the simulated control below stands in for development, tests and the demo.
+ * How the API tells a charger to start and stop, and reads its meter. Real chargers go through the OCPP
+ * gateway (GatewayChargerControl); the simulated control below is for quick development, tests and the demo.
  */
 export interface ChargerControl {
-  start(req: { chargePointId: string; connectorId: number; idTag: string; maxPowerKw: number }): Promise<{ transactionId: number; meterStartWh: number }>;
-  /** Current energy register (Wh) and the power being delivered now (kW). */
-  meter(chargePointId: string, transactionId: number): Promise<{ meterWh: number; powerKw: number }>;
+  /** True when the charger reports its own plug status, so the API must not set it. */
+  readonly reportsPlugStatus: boolean;
+  start(req: {
+    chargePointId: string;
+    connectorId: number;
+    userId: string;
+    maxPowerKw: number;
+  }): Promise<{ transactionId: number; meterStartWh: number; idTag: string }>;
+  meter(chargePointId: string, transactionId: number): Promise<ChargerReading>;
   stop(chargePointId: string, transactionId: number): Promise<{ meterStopWh: number }>;
+}
+
+export class ChargerControlError extends Error {
+  constructor(readonly code: "BUSY" | "REJECTED" | "NOT_STARTED" | "NOT_STOPPED") {
+    super(code);
+  }
 }
 
 export const CHARGER_CONTROL = Symbol("ChargerControl");
@@ -24,6 +44,7 @@ interface SimTx {
  * `speedup` makes demo sessions move faster than real time (30 = one real minute is 30 charging minutes).
  */
 export class SimulatedChargerControl implements ChargerControl {
+  readonly reportsPlugStatus = false;
   // Real chargers never reuse a transaction id; start from the clock so a restarted simulator does not either.
   private nextTx = Date.now() % 2_000_000_000;
   private started = 0;
@@ -43,11 +64,11 @@ export class SimulatedChargerControl implements ChargerControl {
 
   private key = (cp: string, id: number) => `${cp}#${id}`;
 
-  async start(req: { chargePointId: string; connectorId: number; maxPowerKw: number }) {
+  async start(req: { chargePointId: string; connectorId: number; userId: string; maxPowerKw: number }) {
     const transactionId = this.nextTx++;
     const meterStartWh = 1_000_000 + ++this.started * 10_000;
     this.tx.set(this.key(req.chargePointId, transactionId), { startedAt: this.now(), meterStartWh, powerKw: req.maxPowerKw * 0.85 });
-    return { transactionId, meterStartWh };
+    return { transactionId, meterStartWh, idTag: `APP-${req.userId.slice(0, 12)}` };
   }
 
   private reading(t: SimTx) {
@@ -67,21 +88,5 @@ export class SimulatedChargerControl implements ChargerControl {
     if (!t) throw new Error("Unknown transaction");
     t.stoppedWh = this.reading(t);
     return { meterStopWh: t.stoppedWh };
-  }
-}
-
-/** Used in production until the OCPP gateway link is built: app charging is refused, clearly. */
-export class NotConnectedChargerControl implements ChargerControl {
-  private fail(): never {
-    throw new Error("NOT_CONNECTED");
-  }
-  async start(): Promise<{ transactionId: number; meterStartWh: number }> {
-    this.fail();
-  }
-  async meter(): Promise<{ meterWh: number; powerKw: number }> {
-    this.fail();
-  }
-  async stop(): Promise<{ meterStopWh: number }> {
-    this.fail();
   }
 }

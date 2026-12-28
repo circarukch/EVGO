@@ -310,6 +310,8 @@ class ConnectorInfo {
   final String status;
 
   bool get isAvailable => status == 'Available';
+  /// Free, or a cable is already plugged in and waiting for a start (the charger reports "Preparing").
+  bool get canStart => isAvailable || status == 'Preparing';
   bool get isOutOfService => status == 'Faulted' || status == 'Unavailable';
 
   /// DC (fast) or AC, from the plug: CCS2, GB/T, Bharat DC-001, LECCS and CHAdeMO are DC; Type 2 and LEV AC are AC.

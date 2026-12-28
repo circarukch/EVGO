@@ -98,8 +98,8 @@ class _ChargeScreenState extends State<ChargeScreen> {
   Future<void> _startFromWallet(String chargePointId, int connectorId) async {
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final s = await widget.api.startCharging(chargePointId, connectorId);
-      await _openSession(s);
+      final s = await _whileStarting(widget.api.startCharging(chargePointId, connectorId));
+      if (mounted) await _openSession(s);
     } on ApiException catch (e) {
       final shortfall = e.statusCode == 402 ? e.body['shortfallPaise'] as int? : null;
       messenger.showSnackBar(SnackBar(
@@ -113,6 +113,33 @@ class _ChargeScreenState extends State<ChargeScreen> {
                 },
               ),
       ));
+    }
+  }
+
+  /// A real charger can take a while to begin, for example until the driver plugs in, so say what we are waiting for.
+  Future<T> _whileStarting<T>(Future<T> work) async {
+    final navigator = Navigator.of(context, rootNavigator: true);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const PopScope(
+        canPop: false,
+        child: AlertDialog(
+          title: Text('Starting the charger'),
+          content: Row(
+            children: [
+              CircularProgressIndicator(),
+              SizedBox(width: 20),
+              Expanded(child: Text('Plug the cable into your vehicle if you have not yet.')),
+            ],
+          ),
+        ),
+      ),
+    );
+    try {
+      return await work;
+    } finally {
+      navigator.pop();
     }
   }
 
