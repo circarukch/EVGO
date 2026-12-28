@@ -45,7 +45,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: evgo-local-test
-      - run: mkdir "my kit" && cd "my kit" && unzip -q ../kit.zip
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: Expand-Archive kit.zip "my kit"
+      - if: runner.os == 'macOS'
+        run: unzip -q kit.zip -d "my kit"
       # Twice: a first start from nothing, then a normal start with saved data.
       - if: runner.os == 'Windows'
         shell: cmd
@@ -55,4 +59,4 @@ jobs:
         working-directory: my kit/evgo-local-test
         run: ./START-Mac.command --self-test && ./START-Mac.command --self-test
       - if: failure()
-        run: cat "my kit"/evgo-local-test/logs/server-*.log | tail -150
+        run: tail -n 100 "my kit"/evgo-local-test/logs/*.log

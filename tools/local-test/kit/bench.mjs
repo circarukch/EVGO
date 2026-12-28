@@ -3,7 +3,7 @@
 // Uses test payments only: no real money moves.
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, createReadStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
 import net from "node:net";
@@ -54,7 +54,6 @@ function lanAddresses() {
 
 const children = [];
 let stopping = false;
-let pg;
 const frames = []; // latest OCPP messages, for the page
 let frameNo = 0;
 
@@ -103,8 +102,8 @@ async function shutdown(code = 0) {
   stopping = true;
   practice?.close();
   for (const p of children) p.kill();
-  await pg?.stop().catch(() => undefined);
-  process.removeAllListeners("exit"); // embedded-postgres prints a warning on exit; it is already stopped
+  await stopDatabase();
+  process.removeAllListeners("exit"); // embedded-postgres prints a warning on exit; the database is already stopped
   process.exit(code);
 }
 for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) {
@@ -120,6 +119,52 @@ function onGatewayLine(line) {
   frames.push({ n: ++frameNo, at: m[1], cp: m[2], from: m[3].startsWith("charger") ? "charger" : "server", raw: m[4] });
   if (frames.length > 300) frames.shift();
   return true;
+}
+
+// ---------- Database ----------
+
+const dbDir = join(root, "data", "db");
+/** Postgres started through its own control program, which also works from a Windows administrator account. */
+async function pgCtl(...args) {
+  const { pg_ctl: ctl } = await import(`@embedded-postgres/${{ win32: "windows" }[process.platform] ?? process.platform}-${process.arch}`);
+  const exe = process.platform === "win32" && !ctl.endsWith(".exe") ? `${ctl}.exe` : ctl;
+  if (process.platform !== "win32") chmodSync(exe, 0o755);
+  // No pipes: the database keeps running after this returns and would hold them open.
+  execFileSync(exe, [...args, "-D", dbDir, "-w", "-t", "60"], { stdio: "ignore", windowsHide: true });
+}
+async function stopDatabase() {
+  if (!existsSync(join(dbDir, "postmaster.pid"))) return;
+  await pgCtl("stop", "-m", "fast").catch(() => undefined);
+}
+async function startDatabase() {
+  const log = (m) => appendFileSync(serverLog, `[db] ${m}\n`);
+  const pg = new EmbeddedPostgres({
+    databaseDir: dbDir,
+    user: "evgo",
+    password: settings.dbPassword,
+    port: PORT.db,
+    // Without these, Windows picks an encoding that cannot store the rupee sign.
+    initdbFlags: ["--encoding=UTF8", "--locale=C"],
+    onLog: log,
+    onError: log,
+  });
+  if (!settings.dbInitialised) {
+    rmSync(dbDir, { recursive: true, force: true }); // half-made by an interrupted first start
+    await pg.initialise();
+    appendFileSync(join(dbDir, "postgresql.conf"), `\nport = ${PORT.db}\nlisten_addresses = '${LOCAL}'\nunix_socket_directories = ''\n`);
+    settings.dbInitialised = true;
+    save();
+  }
+  await pgCtl("start", "-l", join(root, "logs", "database.log")).catch(() => {
+    throw new Error(`The database did not start. Details: ${join(root, "logs", "database.log")}`);
+  });
+  if (settings.dbCreated) return;
+  const client = pg.getPgClient("postgres", LOCAL);
+  await client.connect();
+  await client.query("CREATE DATABASE evgo");
+  await client.end();
+  settings.dbCreated = true;
+  save();
 }
 
 // ---------- API calls ----------
@@ -306,29 +351,10 @@ const listen = (server, port, host) => new Promise((ok, bad) => server.once("err
 
 async function main() {
   say("\nEVGO local test. Starting, please wait...\n");
+  await stopDatabase(); // left over if the window was closed without stopping
   for (const [k, what] of [["app", "app"], ["api", "server"], ["console", "console"], ["bench", "test page"], ["ocpp", "charger connection"], ["db", "database"]]) await assertFree(PORT[k], what);
 
-  const dbDir = join(root, "data", "db");
-  const log = (m) => appendFileSync(serverLog, `[db] ${m}\n`);
-  pg = new EmbeddedPostgres({
-    databaseDir: dbDir,
-    user: "evgo",
-    password: settings.dbPassword,
-    port: PORT.db,
-    persistent: true,
-    // Without these, Windows picks an encoding that cannot store the rupee sign.
-    initdbFlags: ["--encoding=UTF8", "--locale=C"],
-    postgresFlags: ["-c", `listen_addresses=${LOCAL}`],
-    onLog: log,
-    onError: log,
-  });
-  if (!existsSync(join(dbDir, "PG_VERSION"))) await pg.initialise();
-  await pg.start();
-  if (!settings.dbCreated) {
-    await pg.createDatabase("evgo");
-    settings.dbCreated = true;
-    save();
-  }
+  await startDatabase();
   say("  Database      ready");
 
   const databaseUrl = `postgresql://evgo:${settings.dbPassword}@${LOCAL}:${PORT.db}/evgo`;
