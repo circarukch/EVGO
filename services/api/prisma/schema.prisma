@@ -381,6 +381,8 @@ model Charger {
   connectors       Connector[]
   sessions         ChargingSession[]
   alarms           Alarm[]
+  chargeStarts     ChargeStart[]
+  ocppTransactions OcppTransaction[]
 }
 
 model Connector {
@@ -444,6 +446,46 @@ model ChargingSession {
 
   @@unique([chargerId, ocppTransactionId])
   @@index([userId, status])
+}
+
+/// Permission for one start on one plug, sent to the charger as its idTag in RemoteStartTransaction.
+/// The charger must echo it in StartTransaction, so nobody can charge without a paid (or console) start.
+model ChargeStart {
+  idTag           String    @id
+  chargerId       String
+  connectorOcppId Int
+  /// The customer starting from the app; null for a start from the console.
+  userId          String?
+  createdAt       DateTime  @default(now())
+  expiresAt       DateTime
+  usedAt          DateTime?
+  cancelledAt     DateTime?
+  charger         Charger   @relation(fields: [chargerId], references: [id], onDelete: Cascade)
+
+  @@index([chargerId, connectorOcppId])
+  @@index([userId])
+}
+
+/// One OCPP transaction as the charger reported it. Its id is the OCPP transactionId, so ids are never reused
+/// and a charger can finish a transaction after the gateway or this API has restarted.
+model OcppTransaction {
+  id              Int       @id @default(autoincrement())
+  chargerId       String
+  connectorOcppId Int
+  idTag           String
+  meterStartWh    Int
+  lastMeterWh     Int
+  lastMeterAt     DateTime?
+  powerW          Int       @default(0)
+  meterStopWh     Int?
+  startedAt       DateTime
+  stoppedAt       DateTime?
+  stopReason      String?
+  charger         Charger   @relation(fields: [chargerId], references: [id], onDelete: Cascade)
+
+  /// A charger that missed our answer sends the same StartTransaction again: it must get the same id.
+  @@unique([chargerId, connectorOcppId, idTag, meterStartWh, startedAt])
+  @@index([idTag])
 }
 
 enum PaymentBlockStatus {

@@ -30,6 +30,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @evgo/ocpp-gateway test
       - run: pnpm --filter @evgo/api test
+      - run: PGPASSWORD=evgo_dev_only createdb -h localhost -U evgo evgo_e2e
+      - run: pnpm --filter @evgo/api build
+      - name: Charging end to end over OCPP 1.6J
+        run: pnpm --filter @evgo/ocpp-gateway e2e
       - run: pnpm --filter @evgo/api exec prisma validate
         env:
           DATABASE_URL: postgresql://ci@localhost/ci

@@ -1,4 +1,4 @@
-import { coreApiAuth, coreApiEvents } from "./core-api.js";
+import { coreApiAuth, coreApiAuthorizer, coreApiEvents, coreApiTransactions } from "./core-api.js";
 import { OcppGateway } from "./server.js";
 
 const port = Number(process.env.PORT ?? 9000);
@@ -12,9 +12,12 @@ const api = apiUrl && key ? { url: apiUrl.replace(/\/$/, ""), key } : null;
 const gateway = new OcppGateway({
   events: api ? coreApiEvents(api) : { publish: (e) => console.log(JSON.stringify(e)) },
   checkAuth: api ? coreApiAuth(api) : undefined,
-  authorizer: { authorize: async () => "Accepted" },
+  authorizer: api ? coreApiAuthorizer(api) : { authorize: async () => "Accepted" },
+  transactions: api ? coreApiTransactions(api) : undefined,
   heartbeatIntervalSec: Number(process.env.HEARTBEAT_INTERVAL_SEC ?? 300),
   controlKey: key,
+  // Every OCPP message in and out, for commissioning a new charger.
+  onFrame: process.env.OCPP_LOG === "1" ? (cp, dir, raw) => console.log(`${new Date().toISOString()} ${cp} ${dir === "in" ? "charger → server" : "server → charger"} ${raw}`) : undefined,
 });
 
 gateway.listen(port).then((p) => {

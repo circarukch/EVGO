@@ -17,7 +17,7 @@ export type ChargerEvent =
   | { type: "charger.booted"; chargePointId: string; vendor: string; model: string; firmware?: string }
   | { type: "connector.status"; chargePointId: string; connectorId: number; status: string; errorCode: string }
   | { type: "session.started"; chargePointId: string; connectorId: number; transactionId: number; idTag: string; meterStartWh: number; at: string }
-  | { type: "session.meter"; chargePointId: string; transactionId?: number; values: Array<{ measurand: string; value: number; unit?: string; at: string }> }
+  | { type: "session.meter"; chargePointId: string; connectorId: number; transactionId?: number; values: Array<{ measurand: string; value: number; unit?: string; phase?: string; location?: string; at: string }> }
   | { type: "session.stopped"; chargePointId: string; transactionId: number; meterStopWh: number; energyWh: number; reason?: string; at: string };
 
 export interface EventSink {
@@ -27,6 +27,14 @@ export interface EventSink {
 /** Decides whether an RFID card or app token may charge. Backed by the core API in production. */
 export interface Authorizer {
   authorize(chargePointId: string, idTag: string): Promise<IdTagStatus>;
+}
+
+/**
+ * Gives out transaction ids and decides whether a charge may start. With the core API connected its database
+ * does this, so ids survive a restart of this gateway. Without it, ids are counted in memory.
+ */
+export interface TransactionStarter {
+  start(req: { chargePointId: string; connectorId: number; idTag: string; meterStartWh: number; at: string }): Promise<{ transactionId: number; status: IdTagStatus }>;
 }
 
 interface OpenTx {
@@ -39,6 +47,7 @@ interface OpenTx {
 export interface HandlerDeps {
   events: EventSink;
   authorizer: Authorizer;
+  transactions?: TransactionStarter;
   heartbeatIntervalSec?: number;
   now?: () => Date;
 }
@@ -113,6 +122,16 @@ export class ChargePointHandler {
   }
 
   private async start(cp: string, req: StartTransactionReq) {
+    if (this.deps.transactions) {
+      const { transactionId, status } = await this.deps.transactions.start({
+        chargePointId: cp,
+        connectorId: req.connectorId,
+        idTag: req.idTag,
+        meterStartWh: req.meterStart,
+        at: req.timestamp,
+      });
+      return { transactionId, idTagInfo: { status } };
+    }
     const status = await this.deps.authorizer.authorize(cp, req.idTag);
     const transactionId = this.nextTxId++;
     if (status === "Accepted") {
@@ -136,10 +155,12 @@ export class ChargePointHandler {
         measurand: sv.measurand ?? "Energy.Active.Import.Register",
         value: Number(sv.value),
         unit: sv.unit,
+        phase: sv.phase,
+        location: sv.location,
         at: mv.timestamp,
       })),
     );
-    await this.deps.events.publish({ type: "session.meter", chargePointId: cp, transactionId: req.transactionId, values });
+    await this.deps.events.publish({ type: "session.meter", chargePointId: cp, connectorId: req.connectorId, transactionId: req.transactionId, values });
     return {};
   }
 

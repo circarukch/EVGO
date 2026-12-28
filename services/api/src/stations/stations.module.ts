@@ -1,11 +1,12 @@
 import { Module } from "@nestjs/common";
 import { GatewayClient } from "./gateway-client";
-import { GatewayKeyGuard, OcppInternalController, StationsAdminController } from "./stations.controller";
+import { OcppTransactionsService } from "./ocpp-transactions.service";
+import { StationsAdminController } from "./stations.controller";
 import { StationsService } from "./stations.service";
 
 @Module({
-  controllers: [StationsAdminController, OcppInternalController],
-  providers: [StationsService, GatewayClient, GatewayKeyGuard],
-  exports: [StationsService],
+  controllers: [StationsAdminController],
+  providers: [StationsService, GatewayClient, OcppTransactionsService],
+  exports: [StationsService, GatewayClient, OcppTransactionsService],
 })
 export class StationsModule {}

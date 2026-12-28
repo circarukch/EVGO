@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:evgo/api/evgo_api.dart';
 import 'package:evgo/main.dart';
 import 'package:evgo/screens/charge_screen.dart';
@@ -90,7 +91,7 @@ void main() {
     await tester.tap(find.text('Guntur to Hyderabad'));
     await tester.pumpAndSettle();
     expect(find.text('Trip details'), findsOneWidget);
-    expect(find.text('Fri, 4 Dec 2026'), findsOneWidget);
+    expect(find.text('Fri, 4 Dec 2099'), findsOneWidget);
     expect(find.text('Guntur Bus Stand\nGuntur'), findsOneWidget);
     expect(find.text('MGBS\nHyderabad'), findsOneWidget);
     expect(find.text('Journey 5 h 30 min'), findsOneWidget);
@@ -288,6 +289,32 @@ void main() {
     expect(find.text('Charging done'), findsOneWidget);
     await scrollTo(tester, 'Wallet balance');
     expect(find.text('₹473'), findsOneWidget); // wallet after paying ₹27
+  });
+
+  testWidgets('can start when the cable is already plugged in', (tester) async {
+    backend.balancePaise = 50000;
+    backend.plugStatus = 'Preparing';
+    backend.chargerStarts = Completer<void>();
+    await logIn(tester);
+    await tester.tap(find.text('Charge'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('List'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Guntur EVGO Hub'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Cable plugged in'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('start-GNT-HUB-01-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('pay-wallet')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Starting the charger'), findsOneWidget);
+    backend.chargerStarts!.complete();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Starting the charger'), findsNothing);
+    expect(find.text('0.00 kWh'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox()); // stop the live refresh
   });
 
   testWidgets('asks for money when the wallet is below the minimum to charge', (tester) async {

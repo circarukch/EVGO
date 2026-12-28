@@ -93,7 +93,7 @@ export interface MeterValuesReq {
   transactionId?: number;
   meterValue: Array<{
     timestamp: string;
-    sampledValue: Array<{ value: string; measurand?: string; unit?: string }>;
+    sampledValue: Array<{ value: string; measurand?: string; unit?: string; phase?: string; location?: string }>;
   }>;
 }
 export type IdTagStatus = "Accepted" | "Blocked" | "Expired" | "Invalid" | "ConcurrentTx";

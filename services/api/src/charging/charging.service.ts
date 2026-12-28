@@ -15,7 +15,8 @@ import { PrismaService } from "../prisma/prisma.service";
 import { BlockStatus, PAYMENT_GATEWAY, PaymentGateway, PaymentGatewayError } from "../payments/gateway";
 import { GATEWAY_CLEARING, lockWallet, operatorPayable, postJournal, USER_WALLET, walletBalance } from "../wallet/ledger";
 import { WalletService } from "../wallet/wallet.service";
-import { CHARGER_CONTROL, ChargerControl } from "./charger-control";
+import { STARTABLE } from "../stations/ocpp-transactions.service";
+import { CHARGER_CONTROL, ChargerControl, ChargerControlError } from "./charger-control";
 
 const sessionInclude = {
   charger: { include: { site: { include: { place: true, org: true } }, connectors: { include: { tariff: true } } } },
@@ -54,7 +55,12 @@ export class ChargingService {
     try {
       return await fn();
     } catch (e) {
-      if ((e as Error).message === "NOT_CONNECTED") throw new ServiceUnavailableException("Charging from the app is not switched on yet");
+      if (e instanceof ChargerControlError) {
+        if (e.code === "BUSY") throw new ConflictException("This connector is busy");
+        if (e.code === "REJECTED") throw new ConflictException("The charger refused to start. Check the cable is plugged in and try again");
+        if (e.code === "NOT_STARTED") throw new ConflictException("Charging did not start. Plug the cable into your vehicle, then try again");
+        if (e.code === "NOT_STOPPED") throw new ServiceUnavailableException("The charger has not stopped. Try again, or press Stop on the charger");
+      }
       throw new ServiceUnavailableException("The charger did not respond. Please try again");
     }
   }
@@ -75,6 +81,11 @@ export class ChargingService {
       throw new ConflictException("You already have a charging session running");
     }
     return { charger, connector, tariff: connector.tariff };
+  }
+
+  /** Free to start on. With a real charger the cable may already be plugged in ("Preparing"). */
+  private isFree(status: string) {
+    return this.control.reportsPlugStatus ? STARTABLE.includes(status) : status === "Available";
   }
 
   /** Pay from the wallet: needs ₹100 in it, and stops before using more than the balance. */
@@ -106,21 +117,22 @@ export class ChargingService {
     paymentBlockId: string | null,
   ): Promise<string> {
     // Claim the connector first, so two people cannot start on it at once.
-    const claimed = await this.db.connector.updateMany({ where: { id: connector.id, status: "Available" }, data: { status: "Charging" } });
-    if (claimed.count !== 1) {
-      throw new ConflictException(connector.status === "Faulted" ? "This connector is out of service" : "This connector is busy");
+    // A real charger's plug is claimed by the control instead, and its status is only ever what the charger reports.
+    const claimHere = !this.control.reportsPlugStatus;
+    if (claimHere) {
+      const claimed = await this.db.connector.updateMany({ where: { id: connector.id, status: "Available" }, data: { status: "Charging" } });
+      if (claimed.count !== 1) throw new ConflictException("This connector is busy");
     }
     try {
-      const idTag = `APP-${userId.slice(0, 12)}`;
       const started = await this.call(() =>
-        this.control.start({ chargePointId: charger.chargePointId, connectorId: connector.ocppId, idTag, maxPowerKw: Number(connector.maxPowerKw) }),
+        this.control.start({ chargePointId: charger.chargePointId, connectorId: connector.ocppId, userId, maxPowerKw: Number(connector.maxPowerKw) }),
       );
       const session = await this.db.chargingSession.create({
         data: {
           chargerId: charger.id,
           connectorOcppId: connector.ocppId,
           ocppTransactionId: started.transactionId,
-          idTag,
+          idTag: started.idTag,
           userId,
           perKwhPaise,
           maxCostPaise,
@@ -131,7 +143,7 @@ export class ChargingService {
       });
       return session.id;
     } catch (e) {
-      await this.db.connector.update({ where: { id: connector.id }, data: { status: "Available" } });
+      if (claimHere) await this.db.connector.update({ where: { id: connector.id }, data: { status: "Available" } });
       throw e;
     }
   }
@@ -146,7 +158,7 @@ export class ChargingService {
       );
     }
     const { charger, connector } = await this.startable(userId, chargePointId, connectorId);
-    if (connector.status !== "Available") throw new ConflictException("This connector is busy");
+    if (!this.isFree(connector.status)) throw new ConflictException("This connector is busy");
     const user = await this.db.user.findUniqueOrThrow({ where: { id: userId } });
     const now = Date.now();
     const block = await this.db.paymentBlock.create({
@@ -205,6 +217,8 @@ export class ChargingService {
     if (block.status === "IN_USE" || block.status === "CAPTURED" || block.status === "RELEASED") {
       const s = await this.db.chargingSession.findUnique({ where: { paymentBlockId: block.id } });
       if (s) return { block: this.presentBlock(block), session: await this.view(userId, s.id) };
+      // Another call is waiting for the charger to begin (the driver may still be plugging in).
+      if (block.status === "IN_USE") return { block: this.presentBlock(block), session: null };
     }
     if (block.status !== "AUTHORIZED") {
       throw new HttpException(
@@ -286,7 +300,13 @@ export class ChargingService {
   async view(userId: string, id: string): Promise<ReturnType<ChargingService["present"]>> {
     const s = await this.load(userId, id);
     if (s.status === "STOPPED") return this.present(s, s.energyWh ?? 0, 0);
-    const { meterWh, powerKw } = await this.call(() => this.control.meter(s.charger.chargePointId, s.ocppTransactionId));
+    const { meterWh, powerKw, stoppedReason } = await this.call(() => this.control.meter(s.charger.chargePointId, s.ocppTransactionId));
+    if (stoppedReason) {
+      // The charger ended it and the event was missed (for example while this API was restarting): bill it now.
+      await this.settleStoppedAtCharger(s.chargerId, s.ocppTransactionId);
+      const done = await this.load(userId, id);
+      return this.present(done, done.energyWh ?? 0, 0);
+    }
     const energyWh = Math.max(0, meterWh - s.meterStartWh);
     if (s.maxCostPaise !== null && costOf(energyWh, s.perKwhPaise) >= s.maxCostPaise) {
       return this.stop(userId, id, s.paymentBlockId ? "AmountLimit" : "WalletLimit");
@@ -305,6 +325,37 @@ export class ChargingService {
       await this.db.chargingSession.update({ where: { id }, data: { status: "ACTIVE", stoppedAt: null, stopReason: null } });
       throw e;
     }
+    return this.settle(userId, s, meterStopWh);
+  }
+
+  /** The charger ended a transaction itself. Bills the app session on it, once; does nothing if it is already settled. */
+  async settleStoppedAtCharger(chargerId: string, transactionId: number) {
+    const s = await this.db.chargingSession.findUnique({
+      where: { chargerId_ocppTransactionId: { chargerId, ocppTransactionId: transactionId } },
+      include: sessionInclude,
+    });
+    if (!s?.userId || s.status !== "ACTIVE") return;
+    const { meterWh, stoppedReason } = await this.control.meter(s.charger.chargePointId, transactionId);
+    const claimed = await this.db.chargingSession.updateMany({
+      where: { id: s.id, status: "ACTIVE" },
+      data: { status: "STOPPED", stoppedAt: new Date(), stopReason: stoppedReason ?? "Local" },
+    });
+    if (claimed.count === 1) await this.settle(s.userId, s, meterWh);
+  }
+
+  /** After each meter reading: stop a session that has used all its money, even if the app is closed. */
+  async stopAtLimit(chargerId: string, transactionId: number) {
+    try {
+      const s = await this.db.chargingSession.findUnique({ where: { chargerId_ocppTransactionId: { chargerId, ocppTransactionId: transactionId } } });
+      if (s?.userId && s.status === "ACTIVE") await this.view(s.userId, s.id);
+    } catch (e) {
+      // The next reading tries again.
+      console.error(`limit check for transaction ${transactionId} failed:`, (e as Error).message);
+    }
+  }
+
+  private async settle(userId: string, s: SessionRow, meterStopWh: number) {
+    const id = s.id;
     const energyWh = Math.max(0, meterStopWh - s.meterStartWh);
     if (s.paymentBlock) return this.settleUpi(userId, s, meterStopWh, energyWh);
     const wallet = await this.wallets.walletFor(userId);
@@ -327,7 +378,9 @@ export class ChargingService {
         await tx.payment.create({ data: { orderId: order.id, method: "wallet", amountPaise: costPaise, status: "SUCCEEDED" } });
       }
       await tx.chargingSession.update({ where: { id }, data: { meterStopWh, energyWh, costPaise, orderItemId: item.id } });
-      await tx.connector.updateMany({ where: { chargerId: s.chargerId, ocppId: s.connectorOcppId }, data: { status: "Available" } });
+      if (!this.control.reportsPlugStatus) {
+        await tx.connector.updateMany({ where: { chargerId: s.chargerId, ocppId: s.connectorOcppId }, data: { status: "Available" } });
+      }
     });
     const done = await this.load(userId, id);
     return { ...this.present(done, energyWh, 0), balancePaise: await this.db.$transaction((tx) => walletBalance(tx, wallet.id)) };
@@ -371,7 +424,9 @@ export class ChargingService {
         });
       }
       await tx.chargingSession.update({ where: { id: s.id }, data: { meterStopWh, energyWh, costPaise, orderItemId: item.id } });
-      await tx.connector.updateMany({ where: { chargerId: s.chargerId, ocppId: s.connectorOcppId }, data: { status: "Available" } });
+      if (!this.control.reportsPlugStatus) {
+        await tx.connector.updateMany({ where: { chargerId: s.chargerId, ocppId: s.connectorOcppId }, data: { status: "Available" } });
+      }
     });
     return this.present(await this.load(userId, s.id), energyWh, 0);
   }

@@ -14,6 +14,10 @@ export interface GatewayOptions extends HandlerDeps {
   callTimeoutMs?: number;
   /** Key the core API sends to POST /commands. Without it the command endpoint is off. */
   controlKey?: string;
+  /** Sees every OCPP message, for logs. */
+  onFrame?: (chargePointId: string, direction: "in" | "out", raw: string) => void;
+  /** How long a charger has to report its plugs after connecting before we ask (default 5 s). */
+  statusProbeMs?: number;
 }
 
 interface Pending {
@@ -81,7 +85,7 @@ export class OcppGateway {
         reject(new Error(`${action} to ${chargePointId} timed out`));
       }, this.opts.callTimeoutMs ?? 30_000);
       this.pending.set(id, { resolve, reject, timer });
-      ws.send(JSON.stringify([CALL, id, action, payload]));
+      this.send(chargePointId, ws, [CALL, id, action, payload]);
     });
   }
 
@@ -122,12 +126,28 @@ export class OcppGateway {
     this.sockets.get(id)?.terminate(); // a reconnecting charger replaces its old socket
     this.sockets.set(id, ws);
     void this.publish({ type: "charger.connected", chargePointId: id });
+    // After a dropped connection a charger does not boot again and, by the standard, only reports plugs that
+    // changed. We marked them all unavailable when it dropped, so ask, or they would stay that way.
+    let heard = false;
+    const probe = setTimeout(() => {
+      if (!heard) this.sendCall(id, "TriggerMessage", { requestedMessage: "StatusNotification" }).catch((err) => console.error(`asking ${id} for its plug status failed:`, (err as Error).message));
+    }, this.opts.statusProbeMs ?? 5000);
+    ws.on("message", (data) => {
+      if (/^\s*\[\s*2\s*,[^,]*,\s*"(BootNotification|StatusNotification)"/.test(data.toString())) heard = true;
+    });
     ws.on("close", () => {
+      clearTimeout(probe);
       if (this.sockets.get(id) !== ws) return; // replaced by a newer connection: still online
       this.sockets.delete(id);
       void this.publish({ type: "charger.disconnected", chargePointId: id });
     });
     ws.on("message", (data) => void this.onMessage(id, ws, data.toString()));
+  }
+
+  private send(id: string, ws: WebSocket, frame: unknown[]) {
+    const raw = JSON.stringify(frame);
+    this.opts.onFrame?.(id, "out", raw);
+    ws.send(raw);
   }
 
   private async publish(e: ChargerEvent) {
@@ -139,22 +159,23 @@ export class OcppGateway {
   }
 
   private async onMessage(id: string, ws: WebSocket, raw: string) {
+    this.opts.onFrame?.(id, "in", raw);
     let frame;
     try {
       frame = parseFrame(raw);
     } catch (err) {
       const e = err as OcppError;
-      ws.send(JSON.stringify([CALL_ERROR, "-1", e.code ?? "FormationViolation", e.message, {}]));
+      this.send(id, ws, [CALL_ERROR, "-1", e.code ?? "FormationViolation", e.message, {}]);
       return;
     }
     if (frame[0] === CALL) {
       const [, uid, action, payload] = frame;
       try {
         const result = await this.handler.handle(id, action, payload);
-        ws.send(JSON.stringify([CALL_RESULT, uid, result]));
+        this.send(id, ws, [CALL_RESULT, uid, result]);
       } catch (err) {
         const code = err instanceof OcppError ? err.code : "InternalError";
-        ws.send(JSON.stringify([CALL_ERROR, uid, code, (err as Error).message, {}]));
+        this.send(id, ws, [CALL_ERROR, uid, code, (err as Error).message, {}]);
       }
       return;
     }

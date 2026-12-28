@@ -14,7 +14,7 @@ function adminApiKey(): string {
   return "dev-admin-key";
 }
 
-/** "simulated" (dev, tests, demo) until the OCPP gateway link is built; never simulated in production. */
+/** "gateway": real chargers over OCPP. "simulated" (default in dev, tests and the demo): no charger needed; never in production. */
 function chargerControl(): "simulated" | "gateway" {
   const v = process.env.CHARGER_CONTROL ?? (env === "production" ? "gateway" : "simulated");
   if (v === "simulated" && env === "production") throw new Error("Simulated chargers cannot run in production");
@@ -72,6 +72,10 @@ export const config = {
   seatHoldMinutes: 10,
   maxSeatsPerBooking: 6,
   chargerControl: chargerControl(),
+  /** How long a start waits for the driver to plug in and the charger to begin. Under the usual 60 s proxy limit. */
+  chargerStartWaitMs: Number(process.env.CHARGER_START_WAIT_MS ?? 45_000),
+  /** How long a stop waits for the charger's final meter reading. */
+  chargerStopWaitMs: Number(process.env.CHARGER_STOP_WAIT_MS ?? 30_000),
   /** Simulated chargers run this many times faster than real time. */
   chargingSimSpeedup: Number(process.env.CHARGING_SIM_SPEEDUP ?? 1),
   /** Wallet balance needed to start a charging session (₹100). */
