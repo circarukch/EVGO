@@ -2,6 +2,9 @@
 
 For a charger that speaks OCPP 1.6J, such as the EVGO 22 kW AC charger (one Type 2 plug).
 
+For a first test, no server is needed: the kit in `tools/local-test` runs everything on one computer on the
+charger's Wi-Fi or LAN and shows these settings filled in. The rest of this page is for an online server.
+
 ## Before you start
 
 1. The API, the OCPP gateway and the console must be on a server the charger can reach over the

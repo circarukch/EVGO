@@ -10,3 +10,5 @@ apps/mobile/.dart_tool/
 apps/mobile/build/
 apps/mobile/.flutter-plugins*
 *.tsbuildinfo
+tools/local-test/kit/data/
+tools/local-test/kit/logs/

@@ -1,0 +1,62 @@
+name: Local test kit
+
+# The kit runs on whatever computer is next to the charger, so it is tested on Windows and Mac too.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["tools/local-test/**", ".github/workflows/local-test-kit.yml"]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: pnpm install --frozen-lockfile
+      - run: tools/local-test/build.sh kit.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: evgo-local-test
+          path: kit.zip
+          retention-days: 7
+
+  try:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: evgo-local-test
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: Expand-Archive kit.zip "my kit"
+      - if: runner.os == 'macOS'
+        run: unzip -q kit.zip -d "my kit"
+      # Twice: a first start from nothing, then a normal start with saved data.
+      - if: runner.os == 'Windows'
+        shell: cmd
+        working-directory: my kit/evgo-local-test
+        run: call START-Windows.bat --self-test < nul && call START-Windows.bat --self-test < nul
+      - if: runner.os == 'macOS'
+        working-directory: my kit/evgo-local-test
+        run: ./START-Mac.command --self-test && ./START-Mac.command --self-test
+      - if: failure()
+        run: tail -n 100 "my kit"/evgo-local-test/logs/*.log

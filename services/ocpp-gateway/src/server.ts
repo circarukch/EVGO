@@ -6,7 +6,7 @@ import { CALL, CALL_ERROR, CALL_RESULT, OcppError, parseFrame } from "./ocpp.js"
 
 const SUBPROTOCOL = "ocpp1.6";
 /** Commands the core API may send through POST /commands. */
-const COMMANDS = new Set(["RemoteStartTransaction", "RemoteStopTransaction", "Reset", "UnlockConnector", "TriggerMessage", "ChangeAvailability"]);
+const COMMANDS = new Set(["RemoteStartTransaction", "RemoteStopTransaction", "Reset", "UnlockConnector", "TriggerMessage", "ChangeAvailability", "GetConfiguration", "ChangeConfiguration"]);
 
 export interface GatewayOptions extends HandlerDeps {
   /** Return true if this charger may connect. Security Profile 2 checks the Basic auth password here. */
