@@ -89,12 +89,19 @@ async function waitFor(what, url, ms = 90_000) {
   throw new Error(`The ${what} did not start. Details: ${serverLog}`);
 }
 
-function assertFree(port, what) {
-  return new Promise((resolve, reject) => {
+const isFree = (port) =>
+  new Promise((resolve) => {
     const s = net.createServer();
-    s.once("error", () => reject(new Error(`Port ${port} (${what}) is in use. Is EVGO local test already running in another window? Close it, or restart the computer.`)));
-    s.listen(port, () => s.close(resolve));
+    s.once("error", () => resolve(false));
+    s.listen(port, () => s.close(() => resolve(true)));
   });
+async function assertFree(port, what) {
+  // A run that was just closed can take a moment to let go.
+  for (let i = 0; i < 20; i++) {
+    if (await isFree(port)) return;
+    await sleep(500);
+  }
+  throw new Error(`Port ${port} (${what}) is in use. Is EVGO local test already running in another window? Close it, or restart the computer.`);
 }
 
 async function shutdown(code = 0) {
