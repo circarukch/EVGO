@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Post, Query, UseGuards } from "@nestjs/common";
 import { AuthGuard, AuthUser, CurrentUser } from "../auth/auth.guard";
+import { NeedsFeature } from "../common/feature.guard";
 import { ChargingService } from "./charging.service";
 
 /** Pay for charging with no wallet: block an amount by UPI, start once approved, pay only what was used. */
@@ -40,8 +41,9 @@ export class UpiBlockController {
 export class ChargingController {
   constructor(private readonly charging: ChargingService) {}
 
-  /** Start charging on a connector. The QR code on a charger carries the same two values. */
+  /** Start charging on a connector, paid from the wallet. The QR code on a charger carries the same two values. */
   @Post()
+  @NeedsFeature("wallet")
   start(@CurrentUser() user: AuthUser, @Body() body: { chargePointId: string; connectorId: number }) {
     return this.charging.start(user.id, body?.chargePointId, Number(body?.connectorId));
   }

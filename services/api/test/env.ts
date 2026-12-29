@@ -3,3 +3,5 @@ process.env.DATABASE_URL = process.env.TEST_DATABASE_URL ?? "postgresql://evgo:e
 process.env.OTP_DEV_ECHO = "true";
 process.env.JWT_SECRET = "test-secret";
 process.env.NODE_ENV = "test";
+// Every test logs in from the same address.
+process.env.OTP_MAX_PER_SENDER_HOUR = "100000";

@@ -104,6 +104,18 @@ end at once when the password is changed or reset, or the account is switched of
 The `ADMIN_API_KEY` header still works for scripts and tests and acts as an admin; the console
 no longer uses it.
 
+## First launch: charging paid by UPI, and the charger shop
+
+Bus tickets and the wallet are off in production until `FEATURE_BUS=true` or `FEATURE_WALLET=true`; the apps ask
+`GET /app-config` at start, so switching them on needs no new app version. Production settings are listed in
+`services/api/.env.example`.
+
+- Login codes go through MSG91. Without its keys production refuses logins. Codes are limited per number, per
+  network address and per day.
+- `PaymentRecoveryService` runs every minute: it retries failed UPI collections and refunds, releases holds nobody
+  used, and closes sessions on chargers silent for an hour. What it cannot fix is under **Payments to check** in the console.
+- Customers can delete their account; bills stay without a name or number.
+
 ## What works today
 
 Phase 1 (login, booking, wallet):
@@ -113,7 +125,7 @@ Phase 1 (login, booking, wallet):
   JWT access tokens. SMS goes through a pluggable sender (console in development).
 - Wallet: double-entry ledger in Postgres, balance derived from ledger lines, top-ups
   credited once even if the gateway webhook repeats, row lock so two payments can't
-  overspend. Mock gateway in development; Razorpay or Cashfree plugs in at the top-up step.
+  overspend. Mock gateway in development, Cashfree in production.
 - Bus booking: seat map, 10-minute seat holds (one customer wins a contested seat),
   payment from the wallet with a clear shortfall when it is short, tickets, release of
   unpaid holds, cancellation with refund to wallet (90% at 24h+, 50% at 6 to 24h, closed

@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, Post, UseGuards } from "@nestjs/common";
 import { AuthGuard, AuthUser, CurrentUser } from "../auth/auth.guard";
+import { NeedsFeature } from "../common/feature.guard";
 import { WalletService } from "./wallet.service";
 
 @Controller("wallet")
@@ -13,6 +14,7 @@ export class WalletController {
   }
 
   @Post("topups")
+  @NeedsFeature("wallet")
   topUp(@CurrentUser() user: AuthUser, @Body() body: { amountPaise: number }) {
     return this.wallet.createTopUp(user.id, body?.amountPaise);
   }

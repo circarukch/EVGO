@@ -21,6 +21,8 @@ model User {
   email        String?
   kycLevel     Int            @default(0)
   createdAt    DateTime       @default(now())
+  /// Set when the customer deleted their account: name and number are wiped, bills are kept for tax law.
+  deletedAt    DateTime?
   vehicles     Vehicle[]
   passengers   Passenger[]
   orders       Order[]
@@ -496,7 +498,8 @@ enum PaymentBlockStatus {
   RELEASED // nothing taken, whole block released
   FAILED // declined in the UPI app
   EXPIRED // not approved in time
-  CAPTURE_FAILED // the gateway did not take the amount; retried by ops
+  CAPTURE_FAILED // the gateway did not answer a capture or release; retried until the block lapses
+  UNCOLLECTED // the block lapsed before the used amount could be taken
 }
 
 /// Money blocked in the customer's bank by UPI (Cashfree pre-authorisation), so charging needs no wallet.
@@ -518,6 +521,7 @@ model PaymentBlock {
   chargingSession ChargingSession?
 
   @@index([userId, status])
+  @@index([status])
 }
 
 // Meter values go to a TimescaleDB hypertable (see infra/db/init.sql), not Prisma.
@@ -538,12 +542,16 @@ model OtpChallenge {
   id         String    @id @default(uuid())
   phone      String
   codeHash   String
+  /// Hash of the network address that asked, to limit codes per sender.
+  senderHash String?
   expiresAt  DateTime
   attempts   Int       @default(0)
   consumedAt DateTime?
   createdAt  DateTime  @default(now())
 
   @@index([phone, createdAt])
+  @@index([senderHash, createdAt])
+  @@index([createdAt])
 }
 
 // ---------- Wallet top-ups ----------

@@ -22,6 +22,7 @@ async function wipe() {
 }
 
 async function main() {
+  if (process.env.NODE_ENV === "production") throw new Error("The seed erases the whole database and loads sample data. It never runs in production.");
   await wipe();
 
   const evgo = await db.organisation.create({ data: { id: "org-evgo", name: "EVGO", kinds: ["PLATFORM", "CPO", "BUS_OPERATOR"] } });

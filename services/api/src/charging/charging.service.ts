@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
   ServiceUnavailableException,
 } from "@nestjs/common";
@@ -25,6 +26,9 @@ const sessionInclude = {
 } satisfies Prisma.ChargingSessionInclude;
 type SessionRow = Prisma.ChargingSessionGetPayload<{ include: typeof sessionInclude }>;
 
+/** stopReason of a session closed because its charger went silent. */
+export const CHARGER_OFFLINE = "ChargerOffline";
+
 const costOf = (energyWh: number, perKwhPaise: number) => Math.ceil((energyWh * perKwhPaise) / 1000);
 
 /**
@@ -34,6 +38,7 @@ const costOf = (energyWh: number, perKwhPaise: number) => Math.ceil((energyWh * 
  */
 @Injectable()
 export class ChargingService {
+  private readonly log = new Logger(ChargingService.name);
   constructor(
     private readonly db: PrismaService,
     private readonly wallets: WalletService,
@@ -214,7 +219,7 @@ export class ChargingService {
   async startWithUpiBlock(userId: string, blockId: string) {
     const block = await this.refreshBlock(await this.loadBlock(userId, blockId));
     if (block.status === "PENDING") return { block: this.presentBlock(block), session: null };
-    if (block.status === "IN_USE" || block.status === "CAPTURED" || block.status === "RELEASED") {
+    if (["IN_USE", "CAPTURED", "RELEASED", "CAPTURE_FAILED", "UNCOLLECTED"].includes(block.status)) {
       const s = await this.db.chargingSession.findUnique({ where: { paymentBlockId: block.id } });
       if (s) return { block: this.presentBlock(block), session: await this.view(userId, s.id) };
       // Another call is waiting for the charger to begin (the driver may still be plugging in).
@@ -242,6 +247,11 @@ export class ChargingService {
     }
   }
 
+  /** Where a hold really stands, asked of the gateway. */
+  blockAtGateway(block: PaymentBlock): Promise<BlockStatus> {
+    return this.gateway.blockStatus(block.gatewayRef!);
+  }
+
   /** The customer gives up before charging starts: release whatever was blocked. */
   async cancelUpiBlock(userId: string, blockId: string) {
     const block = await this.refreshBlock(await this.loadBlock(userId, blockId));
@@ -251,12 +261,12 @@ export class ChargingService {
     return this.presentBlock(await this.db.paymentBlock.findUniqueOrThrow({ where: { id: block.id } }));
   }
 
-  private async releaseBlock(block: PaymentBlock) {
+  async releaseBlock(block: PaymentBlock) {
     try {
       await this.gateway.release(block.gatewayRef!);
       await this.db.paymentBlock.update({ where: { id: block.id }, data: { status: "RELEASED" } });
     } catch {
-      // The bank releases an unused block by itself at expiresAt; ops can see these in CAPTURE_FAILED.
+      // Tried again by PaymentRecoveryService; the bank also releases an unused block by itself at expiresAt.
       await this.db.paymentBlock.update({ where: { id: block.id }, data: { status: "CAPTURE_FAILED" } });
     }
   }
@@ -348,10 +358,94 @@ export class ChargingService {
     try {
       const s = await this.db.chargingSession.findUnique({ where: { chargerId_ocppTransactionId: { chargerId, ocppTransactionId: transactionId } } });
       if (s?.userId && s.status === "ACTIVE") await this.view(s.userId, s.id);
+      // Closed and billed while the charger was silent, but the car is still charging: nobody is paying, so stop it.
+      if (s?.status === "STOPPED" && s.stopReason === CHARGER_OFFLINE) {
+        const { chargePointId } = await this.db.charger.findUniqueOrThrow({ where: { id: chargerId } });
+        await this.control.stop(chargePointId, transactionId);
+      }
     } catch (e) {
       // The next reading tries again.
       console.error(`limit check for transaction ${transactionId} failed:`, (e as Error).message);
     }
+  }
+
+  /**
+   * The charger has been silent too long: bill the last reading we have, so the customer can charge elsewhere
+   * and the UPI hold is settled before it lapses. Energy delivered after that reading is not billed.
+   */
+  async closeOffline(id: string) {
+    const s = await this.db.chargingSession.findUniqueOrThrow({ where: { id }, include: sessionInclude });
+    if (!s.userId || s.status !== "ACTIVE") return;
+    const { meterWh, stoppedReason } = await this.control.meter(s.charger.chargePointId, s.ocppTransactionId);
+    const claimed = await this.db.chargingSession.updateMany({
+      where: { id, status: "ACTIVE" },
+      data: { status: "STOPPED", stoppedAt: new Date(), stopReason: stoppedReason ?? CHARGER_OFFLINE },
+    });
+    if (claimed.count !== 1) return;
+    // Nothing is known about the plug until the charger is back and reports it.
+    if (this.control.reportsPlugStatus) {
+      await this.db.connector.updateMany({ where: { chargerId: s.chargerId, ocppId: s.connectorOcppId, status: "Charging" }, data: { status: "Unavailable" } });
+    }
+    await this.settle(s.userId, s, meterWh);
+  }
+
+  /** The server stopped while a customer's start was under way: the charger runs but nobody would be billed. */
+  async stopUnrecorded(chargePointId: string, transactionId: number) {
+    await this.control.stop(chargePointId, transactionId);
+  }
+
+  /** A session that was stopped but never billed, because this server went down in between. */
+  async finishBilling(id: string) {
+    const s = await this.db.chargingSession.findUniqueOrThrow({ where: { id }, include: sessionInclude });
+    if (!s.userId || s.status !== "STOPPED" || s.costPaise !== null) return;
+    const { meterWh } = await this.control.meter(s.charger.chargePointId, s.ocppTransactionId);
+    await this.settle(s.userId, s, meterWh);
+  }
+
+  /** Try again to take a finished session's money from its UPI hold. Returns the hold's new status. */
+  async retryCapture(blockId: string): Promise<PaymentBlock["status"]> {
+    const block = await this.db.paymentBlock.findUniqueOrThrow({ where: { id: blockId }, include: { chargingSession: { include: sessionInclude } } });
+    if (block.status !== "CAPTURE_FAILED") return block.status;
+    const s = block.chargingSession;
+    const owed = s?.costPaise ?? 0;
+    const lapsed = Date.now() >= block.expiresAt.getTime();
+    // The first try may have worked and only its answer got lost, so ask before asking for money again.
+    let at: BlockStatus;
+    try {
+      at = await this.gateway.blockStatus(block.gatewayRef!);
+    } catch (e) {
+      // A day after the hold ended there is nothing left to take or release.
+      if (Date.now() < block.expiresAt.getTime() + 24 * 3_600_000) throw e;
+      at = "EXPIRED";
+    }
+    const gone = lapsed || at === "RELEASED" || at === "FAILED" || at === "EXPIRED";
+    const finish = async (status: "RELEASED" | "UNCOLLECTED") => {
+      await this.db.paymentBlock.updateMany({ where: { id: blockId, status: "CAPTURE_FAILED" }, data: { status } });
+      return status;
+    };
+    if (!s || owed === 0) {
+      if (gone) return finish("RELEASED");
+      await this.gateway.release(block.gatewayRef!);
+      return finish("RELEASED");
+    }
+    let captureRef = `${block.gatewayRef}:capture`;
+    if (at !== "CAPTURED") {
+      if (gone) return finish("UNCOLLECTED");
+      if (at !== "AUTHORIZED") return "CAPTURE_FAILED";
+      ({ captureRef } = await this.gateway.capture(block.gatewayRef!, owed));
+    }
+    await this.db.$transaction(async (tx) => {
+      const flipped = await tx.paymentBlock.updateMany({ where: { id: blockId, status: "CAPTURE_FAILED" }, data: { status: "CAPTURED", capturedPaise: owed } });
+      if (flipped.count !== 1) return;
+      const orderId = s.orderItem!.orderId;
+      await tx.payment.updateMany({ where: { orderId, status: "PENDING" }, data: { status: "SUCCEEDED", gatewayRef: captureRef } });
+      await tx.order.update({ where: { id: orderId }, data: { status: "PAID" } });
+      await postJournal(tx, [
+        { account: GATEWAY_CLEARING, debitPaise: owed, memo: `UPI capture ${block.gatewayRef}` },
+        { account: operatorPayable(s.charger.site.orgId), creditPaise: owed, memo: `Charging session ${s.id}` },
+      ]);
+    });
+    return "CAPTURED";
   }
 
   private async settle(userId: string, s: SessionRow, meterStopWh: number) {
@@ -377,7 +471,7 @@ export class ChargingService {
         ]);
         await tx.payment.create({ data: { orderId: order.id, method: "wallet", amountPaise: costPaise, status: "SUCCEEDED" } });
       }
-      await tx.chargingSession.update({ where: { id }, data: { meterStopWh, energyWh, costPaise, orderItemId: item.id } });
+      await tx.chargingSession.update({ where: { id, costPaise: null }, data: { meterStopWh, energyWh, costPaise, orderItemId: item.id } });
       if (!this.control.reportsPlugStatus) {
         await tx.connector.updateMany({ where: { chargerId: s.chargerId, ocppId: s.connectorOcppId }, data: { status: "Available" } });
       }
@@ -397,8 +491,9 @@ export class ChargingService {
       try {
         ({ captureRef } = await this.gateway.capture(block.gatewayRef!, costPaise));
         captured = true;
-      } catch {
-        // Charging has happened; record what is owed and let ops retry the capture.
+      } catch (e) {
+        // Charging has happened; record what is owed. PaymentRecoveryService tries the capture again.
+        this.log.warn(`UPI capture for session ${s.id} failed: ${(e as Error).message}`);
       }
     } else {
       await this.releaseBlock(block);
@@ -423,7 +518,8 @@ export class ChargingService {
           data: { status: captured ? "CAPTURED" : "CAPTURE_FAILED", capturedPaise: captured ? costPaise : 0 },
         });
       }
-      await tx.chargingSession.update({ where: { id: s.id }, data: { meterStopWh, energyWh, costPaise, orderItemId: item.id } });
+      // Fails, undoing this bill, if the session was billed at the same moment elsewhere.
+      await tx.chargingSession.update({ where: { id: s.id, costPaise: null }, data: { meterStopWh, energyWh, costPaise, orderItemId: item.id } });
       if (!this.control.reportsPlugStatus) {
         await tx.connector.updateMany({ where: { chargerId: s.chargerId, ocppId: s.connectorOcppId }, data: { status: "Available" } });
       }
@@ -468,7 +564,7 @@ export class ChargingService {
             capturedPaise: s.paymentBlock.capturedPaise,
             status: s.paymentBlock.status,
             // What goes back to the customer's bank once the session is settled.
-            releasedPaise: s.status === "STOPPED" && s.paymentBlock.status !== "CAPTURE_FAILED" ? s.paymentBlock.amountPaise - s.paymentBlock.capturedPaise : 0,
+            releasedPaise: s.status === "STOPPED" && s.paymentBlock.status !== "CAPTURE_FAILED" && s.paymentBlock.status !== "UNCOLLECTED" ? s.paymentBlock.amountPaise - s.paymentBlock.capturedPaise : 0,
           }
         : { method: "wallet" as const },
     };

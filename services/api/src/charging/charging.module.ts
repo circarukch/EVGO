@@ -8,13 +8,16 @@ import { CHARGER_CONTROL, SimulatedChargerControl } from "./charger-control";
 import { ChargingController, UpiBlockController } from "./charging.controller";
 import { ChargingService } from "./charging.service";
 import { GatewayChargerControl } from "./gateway-charger-control";
+import { PaymentRecoveryController } from "./payment-recovery.controller";
+import { PaymentRecoveryService } from "./payment-recovery.service";
 import { GatewayKeyGuard, OcppInternalController } from "./ocpp-internal.controller";
 
 @Module({
   imports: [WalletModule, StationsModule],
-  controllers: [ChargingController, UpiBlockController, OcppInternalController],
+  controllers: [ChargingController, UpiBlockController, OcppInternalController, PaymentRecoveryController],
   providers: [
     ChargingService,
+    PaymentRecoveryService,
     GatewayKeyGuard,
     {
       provide: CHARGER_CONTROL,
