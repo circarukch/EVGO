@@ -44,12 +44,14 @@ class ActivityScreen extends StatefulWidget {
 class _ActivityScreenState extends State<ActivityScreen> {
   late Future<List<_Item>> _items = _load();
   _Kind? _filter;
+  bool get _bus => widget.api.config.value.bus;
+  bool get _wallet => widget.api.config.value.wallet;
 
   Future<List<_Item>> _load() async {
     final (bookings, charging, wallet) = await (
-      widget.api.myBookings(),
+      _bus ? widget.api.myBookings() : Future.value(const <BookingSummary>[]),
       widget.api.recentCharging(limit: 50),
-      widget.api.wallet(),
+      _wallet ? widget.api.wallet() : Future.value(WalletSummary(balancePaise: 0, history: const [])),
     ).wait;
     final items = <_Item>[
       for (final b in bookings)
@@ -156,24 +158,27 @@ class _ActivityScreenState extends State<ActivityScreen> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
               children: [
-                Wrap(spacing: 8, children: [
-                  for (final (k, label) in const [
-                    (null, 'All'),
-                    (_Kind.trip, 'Bus trips'),
-                    (_Kind.charging, 'Charging'),
-                    (_Kind.wallet, 'Wallet')
-                  ])
-                    ChoiceChip(
-                      key: Key('activity-filter-${k?.name ?? 'all'}'),
-                      label: Text(label),
-                      selected: _filter == k,
-                      onSelected: (_) => setState(() => _filter = k),
-                    ),
-                ]),
+                if (_bus || _wallet)
+                  Wrap(spacing: 8, children: [
+                    for (final (k, label) in [
+                      (null, 'All'),
+                      if (_bus) (_Kind.trip, 'Bus trips'),
+                      (_Kind.charging, 'Charging'),
+                      if (_wallet) (_Kind.wallet, 'Wallet')
+                    ])
+                      ChoiceChip(
+                        key: Key('activity-filter-${k?.name ?? 'all'}'),
+                        label: Text(label),
+                        selected: _filter == k,
+                        onSelected: (_) => setState(() => _filter = k),
+                      ),
+                  ]),
                 if (shown.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 48),
-                    child: Center(child: Text('Nothing here yet. Your tickets, charging and wallet top-ups will show up here.')),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 48),
+                    child: Center(
+                        child: Text('Nothing here yet. Your '
+                            '${[if (_bus) 'tickets', 'charging', if (_wallet) 'wallet top-ups'].join(', ')} will show up here.')),
                   ),
                 ...rows,
               ],

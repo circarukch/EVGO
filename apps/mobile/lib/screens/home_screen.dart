@@ -8,7 +8,7 @@ import '../brand.dart';
 import 'charging_session_screen.dart';
 import 'trip_details_screen.dart';
 
-/// Landing page after login: three big choices (a bus ticket, a charge, or buying a charger),
+/// Landing page after login: big choices (a bus ticket when buses are on, a charge, or buying a charger),
 /// then the user's activity: a running charge (live), upcoming bus tickets, recent charging.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
@@ -34,8 +34,10 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  late Future<List<BookingSummary>> _bookings = widget.api.myBookings();
-  late final Future<WalletSummary> _wallet = widget.api.wallet();
+  late final bool _bus = widget.api.config.value.bus;
+  late final bool _hasWallet = widget.api.config.value.wallet;
+  late Future<List<BookingSummary>> _bookings = _loadBookings();
+  late final Future<WalletSummary>? _wallet = _hasWallet ? widget.api.wallet() : null;
   List<ChargingSessionView> _sessions = const [];
   Timer? _live;
 
@@ -44,6 +46,8 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _loadCharging();
   }
+
+  Future<List<BookingSummary>> _loadBookings() async => _bus ? await widget.api.myBookings() : const [];
 
   @override
   void dispose() {
@@ -80,7 +84,7 @@ class _HomeScreenState extends State<HomeScreen> {
     await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => TripDetailsScreen(api: widget.api, booking: b)));
     if (!mounted) return;
     setState(() {
-      _bookings = widget.api.myBookings();
+      _bookings = _loadBookings();
     });
   }
 
@@ -95,20 +99,22 @@ class _HomeScreenState extends State<HomeScreen> {
             Expanded(
               child: Text('What would you like to do?', style: text.headlineSmall?.copyWith(fontWeight: FontWeight.w700, color: Brand.ink)),
             ),
-            _WalletChip(wallet: _wallet, onTap: widget.onWallet),
+            if (_wallet case final wallet?) _WalletChip(wallet: wallet, onTap: widget.onWallet),
           ],
         ),
         const SizedBox(height: 16),
-        _ChoiceCard(
-          key: const Key('choice-ticket'),
-          title: 'Want a ticket?',
-          subtitle: 'Book an electric bus seat in under a minute. Guntur to Hyderabad is live.',
-          action: 'Book a bus',
-          icon: Icons.directions_bus_filled,
-          colors: const [Brand.blue, Brand.teal],
-          onTap: widget.onBookTicket,
-        ),
-        const SizedBox(height: 12),
+        if (_bus) ...[
+          _ChoiceCard(
+            key: const Key('choice-ticket'),
+            title: 'Want a ticket?',
+            subtitle: 'Book an electric bus seat in under a minute. Guntur to Hyderabad is live.',
+            action: 'Book a bus',
+            icon: Icons.directions_bus_filled,
+            colors: const [Brand.blue, Brand.teal],
+            onTap: widget.onBookTicket,
+          ),
+          const SizedBox(height: 12),
+        ],
         _ChoiceCard(
           key: const Key('choice-charge'),
           title: 'Want to charge your EV?',
@@ -139,11 +145,12 @@ class _HomeScreenState extends State<HomeScreen> {
             final running = _sessions.where((s) => s.isActive).toList();
             final done = _sessions.where((s) => !s.isActive).take(3).toList();
             if (bookings.isEmpty && _sessions.isEmpty) {
-              return const Card(
+              return Card(
                 child: ListTile(
-                  leading: Icon(Icons.history),
-                  title: Text('No activity yet'),
-                  subtitle: Text('Your bus tickets and charging sessions will show here.'),
+                  leading: const Icon(Icons.history),
+                  title: const Text('No activity yet'),
+                  subtitle:
+                      Text(_bus ? 'Your bus tickets and charging sessions will show here.' : 'Your charging sessions will show here.'),
                 ),
               );
             }

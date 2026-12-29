@@ -18,7 +18,7 @@ class PayByUpi extends PayChoice {
 class PayByWallet extends PayChoice {}
 
 /// Bottom sheet before charging starts. UPI is first: no wallet, no top-up.
-Future<PayChoice?> showPaySheet(BuildContext context, {required String title, double? powerKw}) {
+Future<PayChoice?> showPaySheet(BuildContext context, {required String title, double? powerKw, bool wallet = true}) {
   final options = suggestedBlocksPaise(powerKw);
   var amount = options[1];
   return showModalBottomSheet<PayChoice>(
@@ -46,11 +46,11 @@ Future<PayChoice?> showPaySheet(BuildContext context, {required String title, do
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Row(children: [
-                      Icon(Icons.account_balance, color: Brand.green),
-                      SizedBox(width: 8),
-                      Expanded(child: Text('Pay by UPI', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16))),
-                      Chip(label: Text('No wallet needed'), visualDensity: VisualDensity.compact),
+                    Row(children: [
+                      const Icon(Icons.account_balance, color: Brand.green),
+                      const SizedBox(width: 8),
+                      const Expanded(child: Text('Pay by UPI', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16))),
+                      if (wallet) const Chip(label: Text('No wallet needed'), visualDensity: VisualDensity.compact),
                     ]),
                     const SizedBox(height: 8),
                     Wrap(spacing: 8, children: [
@@ -79,15 +79,16 @@ Future<PayChoice?> showPaySheet(BuildContext context, {required String title, do
                   ],
                 ),
               ),
-              const SizedBox(height: 8),
-              Center(
-                child: TextButton.icon(
-                  key: const Key('pay-wallet'),
-                  onPressed: () => Navigator.pop(sheet, PayByWallet()),
-                  icon: const Icon(Icons.account_balance_wallet_outlined),
-                  label: const Text('Pay from EVGO wallet instead'),
+              if (wallet) const SizedBox(height: 8),
+              if (wallet)
+                Center(
+                  child: TextButton.icon(
+                    key: const Key('pay-wallet'),
+                    onPressed: () => Navigator.pop(sheet, PayByWallet()),
+                    icon: const Icon(Icons.account_balance_wallet_outlined),
+                    label: const Text('Pay from EVGO wallet instead'),
+                  ),
                 ),
-              ),
             ],
           ),
         ),
@@ -108,7 +109,23 @@ Future<ChargingSessionView?> approveAndStart(BuildContext context, EvgoApi api, 
     );
     await api.mockUpiDecision(block.id, approve: approve == true);
   } else if (block.upiIntentUrl != null) {
-    await launchUrl(Uri.parse(block.upiIntentUrl!), mode: LaunchMode.externalApplication);
+    if (!await _openUpiApp(block.upiIntentUrl!)) {
+      try {
+        await api.cancelUpiBlock(block.id);
+      } on ApiException {
+        // Never approved, so no money is held; it expires by itself.
+      }
+      if (!context.mounted) return null;
+      await showDialog<void>(
+        context: context,
+        builder: (d) => AlertDialog(
+          title: const Text('No UPI app found'),
+          content: const Text('Install a UPI app such as Google Pay, PhonePe or BHIM on this phone, then try again. No money was taken.'),
+          actions: [FilledButton(onPressed: () => Navigator.pop(d), child: const Text('OK'))],
+        ),
+      );
+      return null;
+    }
   }
   if (!context.mounted) return null;
   return showDialog<ChargingSessionView>(
@@ -116,6 +133,14 @@ Future<ChargingSessionView?> approveAndStart(BuildContext context, EvgoApi api, 
     barrierDismissible: false,
     builder: (d) => _WaitForApproval(api: api, block: block, pollEvery: pollEvery),
   );
+}
+
+Future<bool> _openUpiApp(String url) async {
+  try {
+    return await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+  } catch (_) {
+    return false;
+  }
 }
 
 class _WaitForApproval extends StatefulWidget {
@@ -132,6 +157,7 @@ class _WaitForApprovalState extends State<_WaitForApproval> {
   Timer? _timer;
   String? _error;
   bool _busy = false;
+  bool _starting = false;
 
   @override
   void initState() {
@@ -156,6 +182,9 @@ class _WaitForApprovalState extends State<_WaitForApproval> {
         Navigator.pop(context, session);
       }
     } on ApiException catch (e) {
+      // Phones often lose the network for a moment when coming back from the UPI app, and the charger may
+      // have started meanwhile: ask again instead of saying it failed.
+      if (e.statusCode == 0) return;
       _timer?.cancel();
       if (mounted) setState(() => _error = e.message);
     } finally {
@@ -164,12 +193,17 @@ class _WaitForApprovalState extends State<_WaitForApproval> {
   }
 
   Future<void> _cancel() async {
-    _timer?.cancel();
     try {
       await widget.api.cancelUpiBlock(widget.block.id);
-    } on ApiException {
-      // Nothing to release, or the bank releases it by itself.
+    } on ApiException catch (e) {
+      if (e.statusCode == 409) {
+        // Approved and the charger is starting: keep waiting, so the customer sees it run and can stop it.
+        if (mounted) setState(() => _starting = true);
+        return;
+      }
+      // Otherwise there is nothing to release, or the server releases it by itself.
     }
+    _timer?.cancel();
     if (mounted) Navigator.pop(context);
   }
 
@@ -184,11 +218,13 @@ class _WaitForApprovalState extends State<_WaitForApproval> {
           if (!failed) ...[
             const LinearProgressIndicator(),
             const SizedBox(height: 16),
-            Text('Waiting for your bank to hold ${rupees(widget.block.amountPaise)}. Charging starts as soon as it does.'),
+            Text(_starting
+                ? 'You already approved and the charger is starting. You can stop it on the next screen.'
+                : 'Waiting for your bank to hold ${rupees(widget.block.amountPaise)}. Charging starts as soon as it does.'),
           ] else ...[
             Text(_error!, key: const Key('upi-error')),
             const SizedBox(height: 8),
-            const Text('No money was taken.'),
+            const Text('You have not been charged. Any money held goes back to your bank.'),
           ],
         ],
       ),
@@ -196,7 +232,7 @@ class _WaitForApprovalState extends State<_WaitForApproval> {
         if (failed)
           FilledButton(onPressed: () => Navigator.pop(context), child: const Text('OK'))
         else
-          TextButton(onPressed: _cancel, child: const Text('Cancel')),
+          TextButton(onPressed: _starting ? null : _cancel, child: const Text('Cancel')),
       ],
     );
   }

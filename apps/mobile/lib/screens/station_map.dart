@@ -2,10 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 
+import '../api/app_config.dart';
 import '../api/models.dart';
 import '../brand.dart';
 
-/// OpenStreetMap tiles. Off in tests and in the hosted demo (which cannot load outside images);
+/// Map pictures, from the provider the server names. Off in tests and in the hosted demo (which cannot load outside images);
 /// then the map draws only the corridor and the pins.
 bool mapTilesEnabled = const bool.fromEnvironment('MAP_TILES', defaultValue: true);
 
@@ -26,10 +27,11 @@ const _corridor = [
 ];
 
 class StationMap extends StatelessWidget {
-  const StationMap({super.key, required this.stations, required this.onTap});
+  const StationMap({super.key, required this.stations, required this.onTap, this.config = const AppConfig()});
 
   final List<Station> stations;
   final void Function(Station) onTap;
+  final AppConfig config;
 
   @override
   Widget build(BuildContext context) {
@@ -51,7 +53,7 @@ class StationMap extends StatelessWidget {
       ),
       children: [
         if (mapTilesEnabled)
-          TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'in.evgo.app')
+          TileLayer(urlTemplate: config.mapTileUrl, userAgentPackageName: 'earth.evgo.app')
         else
           PolylineLayer(polylines: [
             Polyline(points: _corridor, strokeWidth: 5, color: Colors.white),
@@ -77,7 +79,16 @@ class StationMap extends StatelessWidget {
             ],
           );
         }),
-        if (mapTilesEnabled) const RichAttributionWidget(attributions: [TextSourceAttribution('OpenStreetMap contributors')]),
+        if (mapTilesEnabled)
+          // Bottom left, clear of the Scan button: map providers require their name to be readable.
+          Align(
+            alignment: Alignment.bottomLeft,
+            child: Container(
+              color: Colors.white70,
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+              child: Text('© ${config.mapAttribution}', style: const TextStyle(fontSize: 11)),
+            ),
+          ),
       ],
     );
   }

@@ -1,12 +1,17 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import 'app_config.dart';
 import 'models.dart';
+import 'session_store.dart';
 
 class ApiException implements Exception {
   ApiException(this.statusCode, this.message, [this.body = const {}]);
 
+  /// 0 when the server could not be reached at all.
   final int statusCode;
   final String message;
   final Map<String, dynamic> body;
@@ -16,16 +21,23 @@ class ApiException implements Exception {
 }
 
 class EvgoApi {
-  EvgoApi({required this.baseUrl, http.Client? client}) : _client = client ?? http.Client();
+  EvgoApi({required this.baseUrl, http.Client? client, this.store}) : _client = client ?? http.Client();
 
   factory EvgoApi.fromEnvironment() => EvgoApi(
         baseUrl: const String.fromEnvironment('API_BASE_URL', defaultValue: 'http://localhost:3001/v1'),
+        store: SecureSessionStore(),
       );
 
   final String baseUrl;
   final http.Client _client;
 
-  /// Bearer token after login. Kept in memory for now; secure storage comes next.
+  /// Keeps the login between app starts. Null in tests that do not need it.
+  final SessionStore? store;
+
+  /// What to show and where help is. Starts from the last answer and is refreshed at every app start.
+  final ValueNotifier<AppConfig> config = ValueNotifier(const AppConfig());
+
+  /// Bearer token after login.
   String? token;
 
   /// Logged-in mobile number, shown on the account sheet.
@@ -38,7 +50,36 @@ class EvgoApi {
   void logOut() {
     token = null;
     phone = null;
+    store?.delete('token');
+    store?.delete('phone');
     onLoggedOut?.call();
+  }
+
+  /// Reads the login and settings saved on this phone. Works without a connection.
+  Future<void> restore() async {
+    final s = store;
+    if (s == null) return;
+    final (savedToken, savedPhone, savedConfig) = await (s.read('token'), s.read('phone'), s.read('config')).wait;
+    if (savedConfig != null) {
+      try {
+        config.value = AppConfig.fromJson(jsonDecode(savedConfig) as Map<String, dynamic>);
+      } catch (_) {
+        // Saved by another version: the server answers next.
+      }
+    }
+    token = savedToken;
+    phone = savedPhone;
+  }
+
+  /// Asks the server what to show. Without a connection the last answer stays.
+  Future<void> loadConfig() async {
+    try {
+      final j = await _get('/app-config') as Map<String, dynamic>;
+      config.value = AppConfig.fromJson(j);
+      await store?.write('config', jsonEncode(j));
+    } on ApiException {
+      // Asked again at the next start.
+    }
   }
 
   Map<String, String> get _headers => {
@@ -47,22 +88,37 @@ class EvgoApi {
       };
 
   Future<dynamic> _get(String path, [Map<String, String>? query]) async {
-    final res = await _client.get(Uri.parse('$baseUrl$path').replace(queryParameters: query), headers: _headers);
-    return _decode(res);
+    return _send(() => _client.get(Uri.parse('$baseUrl$path').replace(queryParameters: query), headers: _headers));
   }
 
   Future<dynamic> _post(String path, [Object? body]) async {
-    final res = await _client.post(Uri.parse('$baseUrl$path'), headers: _headers, body: jsonEncode(body ?? {}));
-    return _decode(res);
+    return _send(() => _client.post(Uri.parse('$baseUrl$path'), headers: _headers, body: jsonEncode(body ?? {})));
   }
 
   Future<dynamic> _delete(String path) async {
-    final res = await _client.delete(Uri.parse('$baseUrl$path'), headers: _headers);
+    return _send(() => _client.delete(Uri.parse('$baseUrl$path'), headers: _headers));
+  }
+
+  /// Every failure reaches the screens as an [ApiException] with a sentence the customer can read.
+  /// The wait is long because a real charger can take over a minute to start.
+  Future<dynamic> _send(Future<http.Response> Function() call) async {
+    final http.Response res;
+    try {
+      res = await call().timeout(const Duration(seconds: 120));
+    } catch (_) {
+      throw ApiException(0, 'Could not reach EVGO. Check your connection.');
+    }
     return _decode(res);
   }
 
   dynamic _decode(http.Response res) {
-    final data = res.body.isEmpty ? null : jsonDecode(res.body);
+    dynamic data;
+    try {
+      data = res.body.isEmpty ? null : jsonDecode(res.body);
+    } on FormatException {
+      // An error page from something in front of the server, not an answer from it.
+      throw ApiException(res.statusCode < 400 ? 0 : res.statusCode, 'EVGO is not available right now. Please try again in a minute.');
+    }
     if (res.statusCode == 401 && token != null) {
       // Session expired or was revoked: drop it so the app shows the login screen.
       logOut();
@@ -87,6 +143,14 @@ class EvgoApi {
     final r = await _post('/auth/otp/verify', {'phone': phone, 'code': code}) as Map<String, dynamic>;
     token = r['accessToken'] as String;
     this.phone = (r['user'] as Map<String, dynamic>?)?['phone'] as String? ?? phone;
+    await store?.write('token', token!);
+    await store?.write('phone', this.phone!);
+  }
+
+  /// Deletes the account on the server, then forgets it here. Throws with the reason if something is still open.
+  Future<void> deleteAccount() async {
+    await _delete('/me');
+    logOut();
   }
 
   // ---- Catalog ----

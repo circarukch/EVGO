@@ -1,0 +1,43 @@
+name: App builds
+
+# Proves that the Android and iPhone apps still build. Nothing here is signed for the stores.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["apps/mobile/**", ".github/workflows/app-builds.yml"]
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter build apk --release --target-platform android-arm64 --dart-define=API_BASE_URL=${{ vars.APP_API_BASE_URL || 'https://api.evgo.earth/v1' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: evgo-android-test
+          path: apps/mobile/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 7
+
+  iphone:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter build ios --release --no-codesign --dart-define=API_BASE_URL=${{ vars.APP_API_BASE_URL || 'https://api.evgo.earth/v1' }}

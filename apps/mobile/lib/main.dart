@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'api/app_config.dart';
 import 'api/evgo_api.dart';
 import 'brand.dart';
 import 'screens/account_sheet.dart';
@@ -10,8 +11,11 @@ import 'screens/shop_screen.dart';
 import 'screens/travel_screen.dart';
 import 'screens/wallet_screen.dart';
 
-void main() {
-  runApp(EvgoApp(api: EvgoApi.fromEnvironment()));
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final api = EvgoApi.fromEnvironment();
+  await api.restore(); // still logged in from last time
+  runApp(EvgoApp(api: api));
 }
 
 class EvgoApp extends StatefulWidget {
@@ -35,6 +39,7 @@ class _EvgoAppState extends State<EvgoApp> {
       _navigator.currentState?.popUntil((route) => route.isFirst);
       if (mounted) setState(() {});
     };
+    widget.api.loadConfig();
   }
 
   @override
@@ -51,7 +56,19 @@ class _EvgoAppState extends State<EvgoApp> {
   }
 }
 
-/// One app, four tabs: bus and charging live side by side, not in separate apps.
+enum AppTab {
+  home('Home', Icons.home_outlined),
+  travel('Travel', Icons.directions_bus_outlined),
+  charge('Charge', Icons.ev_station_outlined),
+  shop('Shop', Icons.storefront_outlined),
+  wallet('Wallet', Icons.account_balance_wallet_outlined);
+
+  const AppTab(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
+
+/// One app for everything EVGO. Travel and Wallet show only when the server has them switched on.
 class AppShell extends StatefulWidget {
   const AppShell({super.key, required this.api});
 
@@ -62,32 +79,46 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> {
-  int _index = 0;
+  AppTab _tab = AppTab.home;
+  int _visit = 0; // Home and Wallet load afresh each time they are opened
 
-  void _go(int i) => setState(() => _index = i);
+  void _go(AppTab t) => setState(() {
+        _tab = t;
+        _visit++;
+      });
 
   /// Logo tap from any screen: close anything opened on top and show Home.
   void _goHome() {
     Navigator.of(context).popUntil((route) => route.isFirst);
-    _go(0);
+    _go(AppTab.home);
   }
 
   @override
-  Widget build(BuildContext context) {
-    final pages = [
-      HomeScreen(
-        api: widget.api,
-        key: ValueKey('home-$_index'),
-        onBookTicket: () => _go(1),
-        onCharge: () => _go(2),
-        onShop: () => _go(3),
-        onWallet: () => _go(4),
-      ),
-      TravelScreen(api: widget.api, onHome: _goHome),
-      ChargeScreen(api: widget.api),
-      ShopScreen(api: widget.api),
-      WalletScreen(api: widget.api, key: ValueKey('wallet-$_index')),
+  Widget build(BuildContext context) => ValueListenableBuilder(
+        valueListenable: widget.api.config,
+        builder: (context, config, _) => _shell(context, config),
+      );
+
+  Widget _shell(BuildContext context, AppConfig config) {
+    final tabs = [
+      for (final t in AppTab.values)
+        if ((t != AppTab.travel || config.bus) && (t != AppTab.wallet || config.wallet)) t
     ];
+    final tab = tabs.contains(_tab) ? _tab : AppTab.home;
+    final page = switch (tab) {
+      AppTab.home => HomeScreen(
+          api: widget.api,
+          key: ValueKey('home-$_visit-${config.bus}-${config.wallet}'),
+          onBookTicket: () => _go(AppTab.travel),
+          onCharge: () => _go(AppTab.charge),
+          onShop: () => _go(AppTab.shop),
+          onWallet: () => _go(AppTab.wallet),
+        ),
+      AppTab.travel => TravelScreen(api: widget.api, onHome: _goHome),
+      AppTab.charge => ChargeScreen(api: widget.api),
+      AppTab.shop => ShopScreen(api: widget.api),
+      AppTab.wallet => WalletScreen(api: widget.api, key: ValueKey('wallet-$_visit')),
+    };
     return Scaffold(
       body: SafeArea(
         child: Column(
@@ -107,20 +138,14 @@ class _AppShellState extends State<AppShell> {
               ),
             ),
             const BrandRule(height: 2),
-            Expanded(child: pages[_index]),
+            Expanded(child: page),
           ],
         ),
       ),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: _go,
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Home'),
-          NavigationDestination(icon: Icon(Icons.directions_bus_outlined), label: 'Travel'),
-          NavigationDestination(icon: Icon(Icons.ev_station_outlined), label: 'Charge'),
-          NavigationDestination(icon: Icon(Icons.storefront_outlined), label: 'Shop'),
-          NavigationDestination(icon: Icon(Icons.account_balance_wallet_outlined), label: 'Wallet'),
-        ],
+        selectedIndex: tabs.indexOf(tab),
+        onDestinationSelected: (i) => _go(tabs[i]),
+        destinations: [for (final t in tabs) NavigationDestination(icon: Icon(t.icon), label: t.label)],
       ),
     );
   }
