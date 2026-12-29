@@ -73,6 +73,7 @@ export class CashfreePaymentGateway implements PaymentGateway {
           "x-client-secret": this.cfg.secretKey,
         },
         body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(20_000),
       });
     } catch {
       throw new PaymentGatewayError("UNAVAILABLE", "Cashfree did not respond");

@@ -21,6 +21,36 @@ function chargerControl(): "simulated" | "gateway" {
   return v === "simulated" ? "simulated" : "gateway";
 }
 
+type SmsConfig =
+  | { kind: "console" }
+  | { kind: "none" }
+  | { kind: "msg91"; authKey: string; templateId: string; codeVariable: string };
+
+/** Login codes: printed in the log in development, sent by MSG91 once its keys are set, otherwise refused. */
+function sms(): SmsConfig {
+  const v = process.env.SMS_PROVIDER ?? (env === "production" ? "msg91" : "console");
+  if (v === "console") {
+    if (env === "production") throw new Error("Login codes cannot go to the log in production");
+    return { kind: "console" };
+  }
+  const authKey = process.env.MSG91_AUTH_KEY;
+  const templateId = process.env.MSG91_TEMPLATE_ID;
+  if (v !== "msg91" || !authKey || !templateId) return { kind: "none" };
+  return { kind: "msg91", authKey, templateId, codeVariable: process.env.MSG91_CODE_VARIABLE ?? "OTP" };
+}
+
+/** One number that logs in with a fixed code and gets no SMS, so Apple and Google can review the app. */
+function reviewLogin(): { phone: string; code: string } | null {
+  const phone = process.env.REVIEW_LOGIN_PHONE;
+  const code = process.env.REVIEW_LOGIN_CODE;
+  if (!phone && !code) return null;
+  if (!/^[6-9]\d{9}$/.test(phone ?? "") || !/^\d{6}$/.test(code ?? "")) throw new Error("REVIEW_LOGIN_PHONE needs 10 digits and REVIEW_LOGIN_CODE 6 digits");
+  return { phone: `+91${phone}`, code: code! };
+}
+
+/** On in development; in production each part of the app is off until it is switched on. */
+const feature = (name: string) => (process.env[name] ?? (env === "production" ? "false" : "true")) === "true";
+
 type PaymentGatewayConfig =
   | { kind: "mock" }
   | { kind: "none" }
@@ -43,7 +73,7 @@ function paymentGateway(): PaymentGatewayConfig {
       secretKey,
       baseUrl: process.env.CASHFREE_BASE_URL ?? (env === "production" ? "https://api.cashfree.com" : "https://sandbox.cashfree.com"),
       apiVersion: process.env.CASHFREE_API_VERSION ?? "2025-01-01",
-      // Where Cashfree sends payment and refund webhooks, e.g. https://api.evgo.in/v1/payments/cashfree/webhook
+      // Where Cashfree sends payment and refund webhooks, e.g. https://api.evgo.earth/v1/payments/cashfree/webhook
       notifyUrl: process.env.CASHFREE_NOTIFY_URL,
     };
   }
@@ -69,6 +99,30 @@ export const config = {
   otpMaxAttempts: 5,
   otpResendSec: 30,
   otpMaxPerHour: 5,
+  /** Codes one network address may ask for in an hour. Mobile networks share addresses, so not too low. */
+  otpMaxPerSenderHour: Number(process.env.OTP_MAX_PER_SENDER_HOUR ?? 30),
+  /** Codes sent to everyone in a day: a ceiling on the SMS bill. */
+  otpMaxPerDay: Number(process.env.OTP_MAX_PER_DAY ?? 2000),
+  sms: sms(),
+  reviewLogin: reviewLogin(),
+  /** Parts of the app that can be switched on without a new app version. */
+  features: { bus: feature("FEATURE_BUS"), wallet: feature("FEATURE_WALLET") },
+  /** Shown in the app. Blank ones are hidden. */
+  support: { phone: process.env.SUPPORT_PHONE ?? "", email: process.env.SUPPORT_EMAIL ?? "", hours: process.env.SUPPORT_HOURS ?? "" },
+  /** The website holding /privacy, /terms and /delete-account. */
+  websiteUrl: (process.env.WEBSITE_URL ?? "").replace(/\/$/, ""),
+  map: {
+    tileUrl: process.env.MAP_TILE_URL ?? "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+    attribution: process.env.MAP_ATTRIBUTION ?? "OpenStreetMap contributors",
+  },
+  /** Websites allowed to call this API from a browser. The phone apps do not need this. */
+  corsOrigins: process.env.CORS_ORIGINS ? process.env.CORS_ORIGINS.split(",").map((o) => o.trim()) : env === "production" ? [] : true,
+  /** How many reverse proxies stand in front, so the caller's own address is read correctly. */
+  trustProxy: Number(process.env.TRUST_PROXY ?? 0),
+  /** How often unfinished payments and sessions are checked. 0 turns it off. */
+  sweepEverySec: Number(process.env.SWEEP_EVERY_SEC ?? (env === "test" ? 0 : 60)),
+  /** A session whose charger has been silent this long is closed and billed at its last meter reading. */
+  offlineCloseMinutes: Number(process.env.OFFLINE_CLOSE_MINUTES ?? 60),
   seatHoldMinutes: 10,
   maxSeatsPerBooking: 6,
   chargerControl: chargerControl(),
@@ -85,7 +139,7 @@ export const config = {
   /** Where the API sends commands for chargers (the gateway's control port). */
   ocppGatewayUrl: process.env.OCPP_GATEWAY_URL ?? "http://localhost:9000",
   /** The address installers type into the charger; the charge point ID is appended. */
-  ocppPublicUrl: process.env.OCPP_PUBLIC_URL ?? (env === "production" ? "wss://ocpp.evgo.in/ocpp" : "ws://localhost:9000/ocpp"),
+  ocppPublicUrl: process.env.OCPP_PUBLIC_URL ?? (env === "production" ? "wss://ocpp.evgo.earth/ocpp" : "ws://localhost:9000/ocpp"),
   paymentGateway: paymentGateway(),
   /** Largest UPI block for one charging session (₹10,000, the usual UPI block limit). */
   upiBlockMaxPaise: 1_000_000,

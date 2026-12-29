@@ -1,16 +1,21 @@
-import { Body, Controller, Get, HttpCode, Post, UseGuards } from "@nestjs/common";
+import { Body, Controller, Delete, Get, HttpCode, Ip, Post, UseGuards } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuthGuard, AuthUser, CurrentUser } from "./auth.guard";
+import { AccountService } from "./account.service";
 import { OtpService } from "./otp.service";
 
 @Controller()
 export class AuthController {
-  constructor(private readonly otp: OtpService, private readonly db: PrismaService) {}
+  constructor(
+    private readonly otp: OtpService,
+    private readonly accounts: AccountService,
+    private readonly db: PrismaService,
+  ) {}
 
   @Post("auth/otp/request")
   @HttpCode(200)
-  request(@Body() body: { phone: string }) {
-    return this.otp.request(body?.phone);
+  request(@Body() body: { phone: string }, @Ip() ip: string) {
+    return this.otp.request(body?.phone, ip);
   }
 
   @Post("auth/otp/verify")
@@ -24,5 +29,11 @@ export class AuthController {
   async me(@CurrentUser() user: AuthUser) {
     const u = await this.db.user.findUniqueOrThrow({ where: { id: user.id } });
     return { id: u.id, phone: u.phone, name: u.name };
+  }
+
+  @Delete("me")
+  @UseGuards(AuthGuard)
+  deleteMe(@CurrentUser() user: AuthUser) {
+    return this.accounts.delete(user.id);
   }
 }

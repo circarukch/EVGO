@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Post, UseGuards } from "@nestjs/common";
 import { AuthGuard, AuthUser, CurrentUser } from "../auth/auth.guard";
+import { NeedsFeature } from "../common/feature.guard";
 import { BookingService, SeatRequest } from "./booking.service";
 
 @Controller()
@@ -12,6 +13,7 @@ export class BookingController {
   }
 
   @Post("bookings")
+  @NeedsFeature("bus")
   @UseGuards(AuthGuard)
   hold(@CurrentUser() user: AuthUser, @Body() body: { tripId: string; seats: SeatRequest[] }) {
     return this.bookings.hold(user.id, body?.tripId, body?.seats);
@@ -24,6 +26,7 @@ export class BookingController {
   }
 
   @Post("bookings/:id/pay")
+  @NeedsFeature("wallet")
   @UseGuards(AuthGuard)
   pay(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.bookings.payWithWallet(user.id, id);
@@ -31,6 +34,7 @@ export class BookingController {
 
   /** Pay by UPI, card or netbanking on Cashfree's checkout. */
   @Post("bookings/:id/checkout")
+  @NeedsFeature("bus")
   @UseGuards(AuthGuard)
   checkout(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.bookings.startCheckout(user.id, id);

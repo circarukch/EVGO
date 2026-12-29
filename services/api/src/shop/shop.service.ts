@@ -103,7 +103,7 @@ export class ShopService {
 
   async createLead(userId: string, body: LeadInput) {
     const name = text(body?.name, 80);
-    const phone = text(body?.phone, 20).replace(/[\s-]/g, "").replace(/^\+?91/, "");
+    const phone = text(body?.phone, 20).replace(/[\s-]/g, "").replace(/^(\+91|91(?=\d{10}$))/, "");
     const city = text(body?.city, 80);
     const siteType = text(body?.siteType, 40);
     const quantity = body?.quantity ?? 1;

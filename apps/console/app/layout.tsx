@@ -30,12 +30,8 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             <li><a href="/stations">Stations</a></li>
             {admin && (
               <>
-                <li>Sessions</li>
-                <li>Tariffs</li>
-                <li>Routes and trips</li>
-                <li>Manifests</li>
+                <li><a href="/payments">Payments to check</a></li>
                 <li><a href="/settings/cancellation">Cancellation and refunds</a></li>
-                <li>Settlements</li>
                 <li><a href="/shop">Charger shop</a></li>
                 <li><a href="/shop/leads">Shop enquiries</a></li>
                 <li><a href="/settings/users">Console users</a></li>

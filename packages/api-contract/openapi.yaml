@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: EVGO API
-  version: 0.6.0
+  version: 0.7.0
   description: >
     Single API for the EVGO customer apps (Flutter mobile, Next.js web) and the
     operator console. Typed clients for Dart and TypeScript are generated from
@@ -94,6 +94,17 @@ paths:
       security: [{ bearer: [] }]
       responses:
         "200": { description: User, content: { application/json: { schema: { $ref: "#/components/schemas/User" } } } }
+    delete:
+      summary: Delete the account. Name and number are wiped; bills are kept without them
+      security: [{ bearer: [] }]
+      responses:
+        "200": { description: Deleted, and every login ended }
+        "409": { description: Charging, a payment, a refund, a trip or wallet money is still open }
+  /app-config:
+    get:
+      summary: Which parts of the app are on, support contacts, legal links and the map
+      responses:
+        "200": { description: features, support, links and map }
   /charging/sessions:
     post:
       summary: Start charging on a connector (the charger QR carries chargePointId and connectorId)

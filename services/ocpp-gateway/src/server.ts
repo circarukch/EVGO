@@ -96,7 +96,7 @@ export class OcppGateway {
       res.end(JSON.stringify(body));
     };
     if (req.method !== "POST" || (req.url ?? "").split("?")[0] !== "/commands") {
-      return reply(200, { ok: true, connected: this.connectedChargers() });
+      return reply(200, { ok: true, connected: this.connectedChargers().length }); // public: no charger IDs
     }
     if (!this.opts.controlKey || !sameKey(String(req.headers["x-gateway-key"] ?? ""), this.opts.controlKey)) {
       return reply(401, { message: "Gateway key required" });
