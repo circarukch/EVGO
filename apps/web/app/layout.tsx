@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
+import { company } from "../lib/site";
 import "./globals.css";
 
 export const metadata = {
-  title: "EVGO: electric bus tickets and EV charging",
-  description: "Book electric bus seats and charge your EV in one app.",
+  title: "EVGO: EV charging, paid by UPI",
+  description: "Find an EVGO charger, scan, and pay by UPI only for the energy you use.",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
@@ -12,12 +13,25 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body>
         <header>
           <div className="bar">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/evgo-logo.png" alt="EVGO" width={126} height={36} />
-            <span>Bus tickets and EV charging</span>
+            <a href="/">
+              <img src="/evgo-logo.png" alt="EVGO" width={126} height={36} />
+            </a>
+            <span>EV charging and chargers</span>
           </div>
         </header>
         {children}
+        <footer>
+          <nav>
+            <a href="/support">Help and contact</a>
+            <a href="/privacy">Privacy</a>
+            <a href="/terms">Terms</a>
+            <a href="/refunds">Refunds</a>
+            <a href="/delete-account">Delete account</a>
+          </nav>
+          <p>
+            © {company.name}, {company.address}
+          </p>
+        </footer>
       </body>
     </html>
   );
