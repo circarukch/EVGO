@@ -225,6 +225,11 @@ class _ChargingSessionScreenState extends State<ChargingSessionScreen> {
               padding: EdgeInsets.only(top: 12),
               child: Text('We could not collect the payment yet. We will retry; nothing more is needed from you.'),
             ),
+          if (_s.paidByUpi && !active && _s.paymentStatus == 'UNCOLLECTED')
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text('We could not collect ${rupees(_s.costPaise)} for this session. Our team will contact you about it.'),
+            ),
           ..._details(),
           if (_error != null)
             Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: const TextStyle(color: Colors.red))),

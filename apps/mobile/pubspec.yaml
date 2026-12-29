@@ -11,8 +11,10 @@ dependencies:
     sdk: flutter
   flutter_cashfree_pg_sdk: ^2.7.0+55
   flutter_map: ^8.3.2
+  flutter_secure_storage: ^11.2.0
   http: ^1.2.2
   latlong2: ^0.10.1
+  mobile_scanner: ^7.5.1
   url_launcher: ^6.3.3
 
 dev_dependencies:
@@ -26,7 +28,7 @@ flutter:
   assets:
     - assets/brand/evgo-logo.png
 
-# App icons for Android and iOS: run `dart run flutter_launcher_icons` after `flutter create`.
+# App icons for Android and iOS: run `dart run flutter_launcher_icons`.
 flutter_launcher_icons:
   android: true
   ios: true

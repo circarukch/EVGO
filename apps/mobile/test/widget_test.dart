@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:evgo/api/evgo_api.dart';
 import 'package:evgo/main.dart';
-import 'package:evgo/screens/charge_screen.dart';
+import 'package:evgo/screens/scan_screen.dart';
 import 'package:evgo/screens/station_map.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +14,7 @@ void main() {
 
   setUp(() {
     mapTilesEnabled = false;
+    cameraScanEnabled = false;
     backend = FakeBackend();
     api = EvgoApi(baseUrl: 'http://test/v1', client: backend.recordingClient);
   });
@@ -533,7 +534,7 @@ void main() {
     }
     expect(find.text('Charging did not start'), findsOneWidget);
     expect(find.text('The payment was not approved in your UPI app'), findsOneWidget);
-    expect(find.text('No money was taken.'), findsOneWidget);
+    expect(find.textContaining('You have not been charged'), findsOneWidget);
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
     expect(backend.session, isNull);

@@ -132,6 +132,15 @@ class _ShopScreenState extends State<ShopScreen> {
                     for (final p in snap.data!)
                       if (_use == null || p.suitedFor.contains(_use)) p
                   ];
+                  if (list.isEmpty && _current == null && _use == null && _band.key == 'any') {
+                    return const Card(
+                      child: ListTile(
+                        leading: Icon(Icons.ev_station_outlined),
+                        title: Text('Our charger range is coming here soon'),
+                        subtitle: Text('Tell us what you need below and we will call you with a model and price.'),
+                      ),
+                    );
+                  }
                   if (list.isEmpty) {
                     return Card(
                       child: ListTile(

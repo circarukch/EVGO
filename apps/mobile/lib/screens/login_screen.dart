@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../api/evgo_api.dart';
 import '../brand.dart';
 
-/// Phone number and one-time code. One login for bus tickets and charging.
+/// Phone number and one-time code. One login for everything in the app.
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, required this.api, required this.onLoggedIn});
 
@@ -68,7 +69,11 @@ class _LoginScreenState extends State<LoginScreen> {
             const SizedBox(height: 48),
             const Align(alignment: Alignment.centerLeft, child: EvgoLogo(height: 56)),
             const SizedBox(height: 8),
-            const Text('Electric buses and EV charging, one app.'),
+            ValueListenableBuilder(
+              valueListenable: widget.api.config,
+              builder: (context, config, _) =>
+                  Text(config.bus ? 'Electric buses and EV charging, one app.' : 'EV charging, and chargers for your place.'),
+            ),
             const SizedBox(height: 32),
             TextField(
               controller: _phone,
@@ -103,6 +108,25 @@ class _LoginScreenState extends State<LoginScreen> {
                 onPressed: _busy ? null : () => setState(() => _codeSent = false),
                 child: const Text('Change number'),
               ),
+            const SizedBox(height: 16),
+            ValueListenableBuilder(
+              valueListenable: widget.api.config,
+              builder: (context, config, _) => config.privacyUrl.isEmpty || config.termsUrl.isEmpty
+                  ? const SizedBox.shrink()
+                  : Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        const Text('By logging in you agree to the'),
+                        TextButton(
+                            onPressed: () => launchUrl(Uri.parse(config.termsUrl), mode: LaunchMode.externalApplication),
+                            child: const Text('terms of use')),
+                        const Text('and'),
+                        TextButton(
+                            onPressed: () => launchUrl(Uri.parse(config.privacyUrl), mode: LaunchMode.externalApplication),
+                            child: const Text('privacy policy')),
+                      ],
+                    ),
+            ),
           ],
         ),
       ),

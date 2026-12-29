@@ -7,6 +7,7 @@ import 'filter_bar.dart';
 import 'charging_session_screen.dart';
 import 'checkout.dart';
 import 'pay_sheet.dart';
+import 'scan_screen.dart';
 import 'station_map.dart';
 import 'station_sheet.dart';
 
@@ -73,7 +74,8 @@ class _ChargeScreenState extends State<ChargeScreen> {
 
   /// Ask how to pay (UPI by default, wallet optional), then start.
   Future<void> _start(String chargePointId, int connectorId, {double? powerKw, String? title}) async {
-    final choice = await showPaySheet(context, title: title ?? '$chargePointId #$connectorId', powerKw: powerKw);
+    final choice = await showPaySheet(context,
+        title: title ?? '$chargePointId #$connectorId', powerKw: powerKw, wallet: widget.api.config.value.wallet);
     if (!mounted || choice == null) return;
     switch (choice) {
       case PayByWallet():
@@ -143,41 +145,9 @@ class _ChargeScreenState extends State<ChargeScreen> {
     }
   }
 
-  Future<void> _enterCode() async {
-    final code = TextEditingController();
-    final result = await showDialog<String>(
-      context: context,
-      builder: (d) => AlertDialog(
-        title: const Text('Charge with a code'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Scan the QR on the charger, or type the code printed under it, like GNT-HUB-01-1.'),
-            TextField(
-              controller: code,
-              autofocus: true,
-              textCapitalization: TextCapitalization.characters,
-              decoration: const InputDecoration(labelText: 'Charger code'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(d, code.text), child: const Text('Start')),
-        ],
-      ),
-    );
-    code.dispose();
-    if (result == null || result.trim().isEmpty) return;
-    final parsed = parseChargerCode(result);
-    if (parsed == null) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('That code does not look right. Example: GNT-HUB-01-1')));
-      }
-      return;
-    }
-    await _start(parsed.$1, parsed.$2);
+  Future<void> _scan() async {
+    final plug = await Navigator.of(context).push(MaterialPageRoute<(String, int)>(builder: (_) => const ScanScreen()));
+    if (plug != null && mounted) await _start(plug.$1, plug.$2);
   }
 
   @override
@@ -294,7 +264,7 @@ class _ChargeScreenState extends State<ChargeScreen> {
                       heroTag: 'charge-code',
                       backgroundColor: Brand.blue,
                       foregroundColor: Colors.white,
-                      onPressed: _enterCode,
+                      onPressed: _scan,
                       icon: const Icon(Icons.qr_code_scanner),
                       label: const Text('Scan to charge'),
                     ),
@@ -330,7 +300,7 @@ class _ChargeScreenState extends State<ChargeScreen> {
     void open(Station s) => showStationSheet(context, s,
         onStart: (c, k) =>
             _start(c.id, k.id, powerKw: k.powerKw, title: '${s.place.name} · ${plugLabel(k.type)} ${k.current} ${kwLabel(k.powerKw)}'));
-    if (_showMap) return StationMap(stations: stations, onTap: open);
+    if (_showMap) return StationMap(stations: stations, onTap: open, config: widget.api.config.value);
     return ListView(
       padding: const EdgeInsets.only(top: 56, bottom: 88),
       children: [
@@ -349,12 +319,4 @@ class _ChargeScreenState extends State<ChargeScreen> {
       ],
     );
   }
-}
-
-/// "GNT-HUB-01-1", "GNT-HUB-01 #1", "GNT-HUB-01/1" or the QR payload "EVGO:GNT-HUB-01:1" → (charger, connector).
-(String, int)? parseChargerCode(String raw) {
-  final s = raw.trim().toUpperCase().replaceFirst(RegExp(r'^EVGO:'), '');
-  final m = RegExp(r'^([A-Z0-9._-]+?)\s*[-:#/ ]\s*(\d{1,2})$').firstMatch(s);
-  if (m == null) return null;
-  return (m.group(1)!, int.parse(m.group(2)!));
 }

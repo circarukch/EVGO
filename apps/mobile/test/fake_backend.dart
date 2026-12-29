@@ -21,6 +21,14 @@ class FakeBackend {
   bool topUpPaid = false;
   final history = <Map<String, dynamic>>[];
   bool loggedIn = false;
+
+  /// Bus tickets and the wallet, as switched on the server.
+  bool bus = true;
+  bool wallet = true;
+  String? deleteRefusal;
+  bool deleted = false;
+  bool offline = false;
+  final paths = <String>[];
   final quotes = <Map<String, dynamic>>[];
 
   static Map<String, dynamic> _charger(String id, String name, String current, num kw, List<String> connectors, int? price) => {
@@ -56,6 +64,16 @@ class FakeBackend {
     http.Response json(Object o, [int status = 200]) =>
         http.Response(jsonEncode(o), status, headers: {'content-type': 'application/json; charset=utf-8'});
 
+    paths.add('${req.method} $path');
+    if (offline) throw http.ClientException('No network');
+    if (path == '/app-config') {
+      return json({
+        'features': {'bus': bus, 'wallet': wallet},
+        'support': {'phone': '+91 90000 00000', 'email': '', 'hours': '9 am to 9 pm'},
+        'links': {'privacy': 'https://example.test/privacy', 'terms': 'https://example.test/terms'},
+        'map': {'tileUrl': 'https://tiles.test/{z}/{x}/{y}.png', 'attribution': 'Test maps'},
+      });
+    }
     if (path == '/auth/otp/request') {
       if (body['phone'] != '9876543210' && body['phone'] != otherPhone) {
         return json({'message': 'Enter a valid 10-digit Indian mobile number'}, 400);
@@ -90,6 +108,11 @@ class FakeBackend {
     }
     if (req.headers['authorization'] != 'Bearer tok' && !path.startsWith('/trips') && !path.startsWith('/chargers')) {
       return json({'message': 'Log in first'}, 401);
+    }
+    if (path == '/me' && req.method == 'DELETE') {
+      if (deleteRefusal != null) return json({'message': deleteRefusal!}, 409);
+      deleted = true;
+      return json({'deleted': true});
     }
     if (path == '/shop/chargers') {
       final q = req.url.queryParameters;
