@@ -17,9 +17,15 @@ header::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px
 main { max-width: 760px; margin: 0 auto; padding: 24px; }
 h1 { font-size: 30px; line-height: 1.15; margin: 8px 0; }
 .lead { font-size: 17px; color: #345; margin: 0 0 24px; }
-.trips { list-style: none; padding: 0; margin: 0; }
-.trips li { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin: 10px 0; display: flex; justify-content: space-between; gap: 12px; }
-.trips .time { font-weight: 600; }
-.trips .meta { font-size: 14px; color: #557; }
-.trips .fare { font-weight: 600; color: var(--blue); white-space: nowrap; }
-.charge { color: var(--green); }
+h2 { font-size: 20px; margin: 28px 0 8px; }
+p, li { line-height: 1.55; }
+a { color: var(--blue); }
+.meta { font-size: 14px; color: #557; }
+.strong { font-weight: 600; }
+.charge { color: #14704c; }
+.list { list-style: none; padding: 0; margin: 0; }
+.list li { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin: 10px 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.price { font-weight: 600; color: var(--blue); white-space: nowrap; }
+.draft { background: #fff6df; border: 1px solid #ecd28a; border-radius: 8px; padding: 10px 14px; }
+footer { max-width: 760px; margin: 32px auto 0; padding: 16px 24px 32px; border-top: 1px solid var(--line); font-size: 14px; color: #557; }
+footer nav { display: flex; flex-wrap: wrap; gap: 8px 18px; }
