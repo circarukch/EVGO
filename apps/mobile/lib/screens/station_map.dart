@@ -79,9 +79,16 @@ class StationMap extends StatelessWidget {
             ],
           );
         }),
-        if (mapTilesEnabled) // Bottom left, clear of the Scan button: map providers require their name to be readable.
-          SimpleAttributionWidget(
-              source: Text(config.mapAttribution, style: const TextStyle(fontSize: 11)), alignment: Alignment.bottomLeft),
+        if (mapTilesEnabled)
+          // Bottom left, clear of the Scan button: map providers require their name to be readable.
+          Align(
+            alignment: Alignment.bottomLeft,
+            child: Container(
+              color: Colors.white70,
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+              child: Text('© ${config.mapAttribution}', style: const TextStyle(fontSize: 11)),
+            ),
+          ),
       ],
     );
   }

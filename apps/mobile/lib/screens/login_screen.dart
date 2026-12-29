@@ -118,10 +118,12 @@ class _LoginScreenState extends State<LoginScreen> {
                       children: [
                         const Text('By logging in you agree to the'),
                         TextButton(
+                            style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 4), minimumSize: const Size(0, 40)),
                             onPressed: () => launchUrl(Uri.parse(config.termsUrl), mode: LaunchMode.externalApplication),
                             child: const Text('terms of use')),
                         const Text('and'),
                         TextButton(
+                            style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 4), minimumSize: const Size(0, 40)),
                             onPressed: () => launchUrl(Uri.parse(config.privacyUrl), mode: LaunchMode.externalApplication),
                             child: const Text('privacy policy')),
                       ],
