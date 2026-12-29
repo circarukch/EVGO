@@ -12,3 +12,6 @@ apps/mobile/.flutter-plugins*
 *.tsbuildinfo
 tools/local-test/kit/data/
 tools/local-test/kit/logs/
+
+infra/server/.env
+infra/server/backups/

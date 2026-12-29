@@ -1,0 +1,111 @@
+# The whole EVGO server on one machine. Start with ./setup.sh, then see README.md.
+name: evgo
+
+x-service: &service
+  image: evgo-server
+  restart: unless-stopped
+  logging:
+    options: { max-size: "20m", max-file: "5" }
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: evgo
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?run ./setup.sh first}
+      POSTGRES_DB: evgo
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck:
+      # Over the network, so it is not fooled by the temporary server that runs while the database is first created.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "evgo"]
+      interval: 5s
+      retries: 20
+
+  # Brings the database up to date, then exits.
+  migrate:
+    <<: *service
+    build: { context: ../.., dockerfile: infra/server/Dockerfile }
+    restart: "no"
+    working_dir: /evgo/services/api
+    command: ["node_modules/.bin/prisma", "migrate", "deploy"]
+    environment: &db
+      DATABASE_URL: postgresql://evgo:${DB_PASSWORD}@db:5432/evgo
+    depends_on:
+      db: { condition: service_healthy }
+
+  api:
+    <<: *service
+    working_dir: /evgo/services/api
+    command: ["node", "dist/main.js"]
+    env_file: .env
+    environment:
+      <<: *db
+      PORT: "3001"
+      TRUST_PROXY: "1"
+      OCPP_GATEWAY_URL: http://gateway:9000
+      OCPP_PUBLIC_URL: wss://${OCPP_DOMAIN}/ocpp
+      WEBSITE_URL: https://${WEB_DOMAIN}
+      CASHFREE_NOTIFY_URL: https://${API_DOMAIN}/v1/payments/cashfree/webhook
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:3001/v1/health"]
+      interval: 10s
+      retries: 12
+
+  gateway:
+    <<: *service
+    working_dir: /evgo/services/ocpp-gateway
+    command: ["node", "dist/index.js"]
+    environment:
+      PORT: "9000"
+      CORE_API_URL: http://api:3001/v1
+      GATEWAY_API_KEY: ${GATEWAY_API_KEY}
+      OCPP_LOG: ${OCPP_LOG:-0}
+    depends_on:
+      api: { condition: service_healthy }
+
+  console:
+    <<: *service
+    working_dir: /evgo/apps/console
+    command: ["node_modules/.bin/next", "start", "-p", "3002"]
+    environment: &site
+      EVGO_API_URL: http://api:3001/v1
+      LEGAL_REVIEWED: ${LEGAL_REVIEWED:-false}
+    depends_on: [api]
+
+  web:
+    <<: *service
+    working_dir: /evgo/apps/web
+    command: ["node_modules/.bin/next", "start", "-p", "3000"]
+    environment: *site
+    depends_on: [api]
+
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      API_DOMAIN: ${API_DOMAIN}
+      OCPP_DOMAIN: ${OCPP_DOMAIN}
+      CONSOLE_DOMAIN: ${CONSOLE_DOMAIN}
+      WEB_DOMAIN: ${WEB_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    depends_on: [api, gateway, console, web]
+
+  # A copy of the database at every start and every 24 hours, in ./backups. Old copies are kept: see README.md.
+  backup:
+    image: postgres:16
+    restart: unless-stopped
+    environment: { PGPASSWORD: "${DB_PASSWORD}" }
+    volumes: ["./backups:/backups", "./backup.sh:/backup.sh:ro"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    command: ["bash", "/backup.sh"]
+
+volumes:
+  db:
+  certificates:

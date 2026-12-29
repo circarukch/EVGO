@@ -1,0 +1,35 @@
+# HTTPS for every address, with certificates fetched and renewed by Caddy.
+{
+	# Many chargers cannot read the newer elliptic-curve certificates.
+	key_type rsa2048
+}
+
+{$API_DOMAIN} {
+	# The console and the charger gateway reach these inside the server. Nobody else needs them.
+	@private path /v1/admin /v1/admin/* /v1/internal /v1/internal/*
+	handle @private {
+		respond 404
+	}
+	handle {
+		reverse_proxy api:3001
+	}
+}
+
+{$OCPP_DOMAIN} {
+	# Chargers connect to wss://<this address>/ocpp/<charger id>
+	@chargers path /ocpp/* /health
+	handle @chargers {
+		reverse_proxy gateway:9000
+	}
+	handle {
+		respond 404
+	}
+}
+
+{$CONSOLE_DOMAIN} {
+	reverse_proxy console:3002
+}
+
+{$WEB_DOMAIN} {
+	reverse_proxy web:3000
+}
