@@ -115,6 +115,8 @@ Bus tickets and the wallet are off in production until `FEATURE_BUS=true` or `FE
 - `PaymentRecoveryService` runs every minute: it retries failed UPI collections and refunds, releases holds nobody
   used, and closes sessions on chargers silent for an hour. What it cannot fix is under **Payments to check** in the console.
 - Customers can delete their account; bills stay without a name or number.
+- Hosting on one server, with HTTPS and backups: [infra/server](infra/server/README.md).
+- Building for the Play Store and App Store: [docs/app-stores.md](docs/app-stores.md).
 
 ## What works today
 
@@ -145,6 +147,5 @@ Phase 0 skeleton:
 - Flutter app with the four tabs (Home, Travel, Charge, Wallet) calling the API.
 - Web and console pages reading from the API.
 
-Not yet built: real payment gateway (Razorpay or Cashfree) and its webhook signature check,
-real SMS provider, token storage on the device, RFID card
-charging, the event queue between the OCPP gateway and the API, operator console pages for bookings.
+Not yet built: RFID card charging, the event queue between the OCPP gateway and the API, operator console
+pages for bookings and bus trips.
